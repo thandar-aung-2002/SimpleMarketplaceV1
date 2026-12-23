@@ -1,0 +1,381 @@
+﻿@attribute [Authorize]
+
+@using SimpleMarketplace.Models
+@using SimpleMarketplace.Services
+@inject OrderService OrderService
+
+@page "/order-history"
+
+<PageTitle>Order History</PageTitle>
+
+<div class="d-flex justify-content-between align-items-center mb-3">
+    <div class="mb-4">
+        <h1>Order History</h1>
+        <p class="text-muted">
+            Payment status is shown separately from order status.
+            An order marked Pending is not necessarily paid.
+        </p>
+        <a href="/products" class="btn btn-outline-primary mb-3">
+            <span class="bi bi-arrow-left"></span>
+            Back to Products
+        </a>
+    </div>
+
+    <button class="btn btn-outline-primary"
+            @onclick="LoadOrdersAsync"
+            disabled="@isLoading">
+        <span class="bi bi-arrow-clockwise"></span>
+        Refresh
+    </button>
+</div>
+
+<div class="mb-3">
+    <input type="text"
+            class="form-control"
+            placeholder="Search by Order Number..."
+            @bind="searchText"
+            @bind:event="oninput"
+            @bind:after="ResetPage"/>
+</div>
+
+<div class="mb-3">
+    <select class="form-select"
+            @bind="selectedStatus"
+            @bind:after="ResetPage">
+        <option value="">All Statuses</option>
+        <option value="Pending">Pending</option>
+        <option value="Confirmed">Confirmed</option>
+        <option value="Processing">Processing</option>
+        <option value="Shipped">Shipped</option>
+        <option value="Delivered">Delivered</option>
+        <option value="Cancelled">Cancelled</option>
+    </select>
+</div>
+
+<div class="mb-3">
+    <label class="form-label">Payment Status</label>
+
+    <select class="form-select"
+            @bind="selectedPaymentStatus"
+            @bind:after="ResetPage">
+        <option value="">All Payment Statuses</option>
+        <option value="Unpaid">Unpaid</option>
+        <option value="Pending Verification">Pending Verification</option>
+        <option value="Paid">Paid</option>
+        <option value="Failed">Failed</option>
+        <option value="Refunded">Refunded</option>
+    </select>
+</div>
+
+<div class="mb-3">
+    <select class="form-select" 
+            @bind="sortOrder"
+            @bind:after="ResetPage">
+        <option value="newest">Newest First</option>
+        <option value="oldest">Oldest First</option>
+    </select>
+</div>
+
+<div class="mb-3">
+    <label class="form-label">Orders per page</label>
+
+    <select class="form-select"
+            style="max-width: 150px;"
+            @bind="pageSize"
+            @bind:after="ResetPage">
+        <option value="5">5</option>   
+        <option value="10">10</option>
+        <option value="20">20</option>
+    </select>
+</div>
+
+@if (!string.IsNullOrWhiteSpace(searchText) || 
+     !string.IsNullOrWhiteSpace(selectedStatus))
+{
+    <button class="btn btn-outline-secondary btn-sm mt-2"
+            @onclick="ClearSearch">
+        Clear Search
+    </button>
+}
+
+@if (!string.IsNullOrEmpty(errorMessage))
+{
+    <div class="alert alert-danger mt-3">
+        <p>@errorMessage</p>
+
+        <button class="btn btn-outline-danger" @onclick="LoadOrdersAsync">
+            Try Again
+        </button>
+    </div>
+}
+else if (isLoading)
+{
+    <p>Loading orders...</p>
+}
+else if(orders.Count == 0)
+{
+    <div class="alert alert-info mt-3">
+        <p>No orders have been placed yet.</p>
+
+        <a href="/products" class="btn btn-primary">
+            Browse Products
+        </a>
+    </div>
+}
+else if(filteredOrders.Count == 0)
+{
+    <div class="alert alert-warning mt-3">
+        <p>No orders match your search or selected status.</p>
+
+        <button class="btn btn-outline-secondary"
+                @onclick="ClearSearch">
+            Clear Search and Filters
+        </button>
+    </div>
+}
+else
+{
+    <div class="text-muted mb-3">
+        <p>
+            Showing @filteredOrders.Count of @orders.Count orders
+        </p>
+        <p class="text-muted">
+            Unpaid Orders:
+            <strong>
+                @orders.Count(order => order.PaymentStatus == "Unpaid")
+            </strong>
+        </p>
+
+        @if (!string.IsNullOrWhiteSpace(searchText) ||
+             !string.IsNullOrWhiteSpace(selectedStatus) ||
+             !string.IsNullOrWhiteSpace(selectedPaymentStatus))
+        {
+            <p class="mb-0">
+                Active Filters:
+                @if (!string.IsNullOrWhiteSpace(searchText))
+                {
+                    <span class="badge bg-primary">Order Number Search</span>
+                }
+
+                @if (!string.IsNullOrWhiteSpace(selectedStatus))
+                {
+                    <span class="badge bg-info text-dark">@selectedStatus</span>
+                }
+
+                @if (!string.IsNullOrWhiteSpace(selectedPaymentStatus))
+                {
+                    <span class="badge bg-secondary">@selectedPaymentStatus</span>
+                }
+            </p>
+        }
+    </div>
+    <table class="table table-striped">
+        <thead>
+            <tr>
+                <th>Order Number</th>
+                <th>Order Date</th>
+                <th>Status</th>
+                <th>Payment Status</th>
+                <th>Total Amount</th>
+                <th>Action</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach(var order in pagedOrders)
+            {
+                <tr>
+                    <td>@order.OrderNumber</td>
+                    <td>@order.CreatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</td>
+                    <td>
+                        <span class="badge @GetStatusBadgeClass(order.Status)">
+                            @order.Status
+                        </span>
+                    </td>
+                    <td>
+                        <span class="badge @GetPaymentBadgeClass(order.PaymentStatus)">
+                            @order.PaymentStatus
+                        </span>
+
+                        @if (order.PaymentStatus == "Unpaid")
+                        {
+                            <small class="text-muted d-block">
+                                Awaiting payment instructions
+                            </small>
+                        }
+                    </td>
+                    <td>@order.TotalAmount.ToString("N0") MMK</td>
+                    <td>
+                        <a href="/order-confirmation/@order.Id"
+                           class="btn btn-sm btn-outline-primary">
+                            <span class="bi bi-eye"></span>
+                            View Details
+                        </a>
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+    @if(totalPages > 1)
+    {
+        <div class="d-flex justify-content-between align-content-center mt-3">
+            <button class="btn btn-outline-primary"
+                    @onclick="PreviousPage"
+                    disabled="@(currentPage == 1 || isLoading)">
+                Previous    
+            </button>
+
+            <span>
+                Showing
+                @((currentPage - 1) * pageSize + 1)
+                -
+                @Math.Min(currentPage * pageSize, filteredOrders.Count)
+                of
+                @filteredOrders.Count orders
+            </span>
+
+            <button class="btn btn-outline-primary"
+                    @onclick="NextPage"
+                    disabled="@(currentPage == totalPages || isLoading)">
+                Next
+            </button>
+        </div>
+    }
+}
+
+@code {
+    private List<Order> orders = new();
+
+    private bool isLoading = true;
+
+    private string errorMessage = "";
+
+    private string searchText = "";
+
+    private List<Order> filteredOrders
+    {
+        get
+        {
+            var result = orders
+                .Where(order =>
+                    order.OrderNumber.Contains(
+                        searchText,
+                        StringComparison.OrdinalIgnoreCase))
+                .Where(order =>
+                    string.IsNullOrEmpty(selectedStatus) ||
+                    order.Status == selectedStatus)
+                .Where(order =>
+                    string.IsNullOrEmpty(selectedPaymentStatus) ||
+                    order.PaymentStatus == selectedPaymentStatus);
+
+            if (sortOrder == "oldest")
+            {
+                result = result.OrderBy(order => order.CreatedAt);
+            }
+            else
+            {
+                result = result.OrderByDescending(order => order.CreatedAt);
+            }
+
+            return result.ToList();
+        }
+    }
+
+    private string selectedStatus = "";
+
+    private string sortOrder = "newest";
+
+    private int pageSize = 5;
+
+    private int currentPage = 1;
+
+    private int totalPages =>
+        (int)Math.Ceiling(
+            filteredOrders.Count / (double)pageSize);
+
+    private List<Order> pagedOrders =>
+        filteredOrders
+            .Skip((currentPage - 1) * pageSize)
+            .Take(pageSize)
+            .ToList();
+
+    private string selectedPaymentStatus = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadOrdersAsync();
+    }
+
+    private async Task LoadOrdersAsync()
+    {
+        isLoading = true;
+        errorMessage = "";
+        currentPage = 1;
+
+        try
+        {
+            orders = await OrderService.GetAllAsync();
+        }
+        catch (Exception)
+        {
+            errorMessage = "Unable to load order history. Please try again later.";
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private void ClearSearch()
+    {
+        searchText = "";
+        selectedStatus = "";
+        currentPage = 1;
+        selectedPaymentStatus = "";
+    }
+
+    private void PreviousPage()
+    {
+        if(currentPage > 1)
+        {
+            currentPage--;
+        }
+    }
+
+    private void NextPage()
+    {
+        currentPage++;
+    }
+
+    private void ResetPage()
+    {
+        currentPage = 1;
+    }
+
+    private string GetStatusBadgeClass(string status)
+    {
+        return status switch
+        {
+            "Pending" => "bg-warning text-dark",
+            "Confirmed" => "bg-info text-dark",
+            "Processing" => "bg-primary",
+            "Shipped" => "bg-secondary",
+            "Delivered" => "bg-success",
+            "Cancelled" => "bg-danger",
+            _ => "bg-secondary"
+        };
+    }
+
+    private string GetPaymentBadgeClass(string status)
+    {
+        return status switch
+        {
+            "Unpaid" => "bg-secondary",
+            "Pending Verification" => "bg-warning text-dark",
+            "Paid" => "bg-success",
+            "Failed" => "bg-danger",
+            "Refunded" => "bg-info text-dark",
+            _ => "bg-secondary"
+        };
+    }
+
+}

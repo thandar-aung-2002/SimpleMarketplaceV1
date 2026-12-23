@@ -1,0 +1,59 @@
+﻿@page "/login"
+
+@using SimpleMarketplace.Models
+
+<PageTitle>Login</PageTitle>
+
+<h1>Login</h1>
+
+<p>Log in to your SimpleMarketplace account.</p>
+
+@if (!string.IsNullOrEmpty(errorMessage))
+{
+    <div class="alert alert-danger">
+        @errorMessage
+    </div>
+}
+
+<form method="post" action="/account/login">
+
+    <AntiforgeryToken />
+
+    <div class="mb-3">
+        <label class="form-label">Email</label>
+
+        <input name="Email"
+               type="email"
+               class="form-control"
+               required />
+    </div>
+
+    <div class="mb-3">
+        <label class="form-label">Password</label>
+
+        <input name="Password"
+               type="password"
+               class="form-control"
+               required />
+    </div>
+
+    <button type="submit" class="btn btn-primary">
+        Login
+    </button>
+
+</form>
+
+@code {
+    [SupplyParameterFromQuery]
+    public string? Error { get; set; }
+
+    private string errorMessage = "";
+
+    protected override void OnParametersSet()
+    {
+        if (Error == "invalid")
+        {
+            errorMessage = "Invalid email or password.";
+        }
+    }
+}

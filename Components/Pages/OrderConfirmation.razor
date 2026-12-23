@@ -1,0 +1,273 @@
+﻿@page "/order-confirmation/{OrderId:int}"
+
+@using SimpleMarketplace.Models
+@using SimpleMarketplace.Services
+@inject OrderService OrderService
+@inject IJSRuntime JS
+
+<PageTitle>Order Confirmation</PageTitle>
+<h1>Order Confirmation</h1>
+
+@if (isLoading)
+{
+    <p>Loading order information...</p>
+}
+else if(order == null)
+{
+    <div class="alert alert-danger mt-4">
+        <h4>Order Not Found</h4>
+        <p>We couldn't find the requested order.</p>
+    </div>
+
+    <a href="/products" class="btn btn-primary">
+        Back to Products
+    </a>
+}
+else
+{
+    <div class="alert alert-success mt-4">
+        <h4>Thank you for your order!</h4>
+        <p>Your order has been placed successfully.</p>
+    </div>
+
+    <h4>Order Summary</h4>
+
+    <div class="card mb-4">
+        <div class="card-body">
+            <div class="row">
+                <div class="col-md-6 mb-3">
+                    <strong>Order Number</strong>
+                    <p class="mb-0">@order.OrderNumber</p>
+                </div>
+
+                <div class="col-md-6 mb-3">
+                    <strong>Order Date</strong>
+                    <p class="mb-0">
+                        @order.CreatedAt.ToLocalTime().ToString("dd MMMM yyyy, hh:mm tt")
+                    </p>
+                </div>
+
+                <div class="col-md-6 mb-3">
+                    <strong>Order Status</strong>
+                    <p class="mb-0">
+                        <span class="badge @GetStatusBadgeClass(order.Status)">
+                            @order.Status
+                        </span>
+                    </p>
+                </div>
+
+                <div class="col-md-6 mb-3">
+                    <strong>Payment Status</strong>
+                    <p class="mb-0">
+                        <span class="badge @GetPaymentBadgeClass(order.PaymentStatus)">
+                            @order.PaymentStatus
+                        </span>
+                    </p>
+                </div>
+                @if (order.PaymentStatus == "Unpaid")
+                {
+                    <div class="col-12">
+                        <div class="alert alert-info">
+                            Payment has not been processed yet.
+                            Please wait for payment instructions.
+                        </div>
+                    </div>
+                }
+
+                <div class="col-md-6 mb-3">
+                    <strong>Total Items</strong>
+                    <p class="mb-0">
+                        @order.OrderItems.Sum(item => item.Quantity)
+                    </p>
+                </div>
+
+                <div class="col-12">
+                    <strong>Total Amount</strong>
+                    <h3 class="text-primary mb-0">
+                        @order.TotalAmount.ToString("N0") MMK
+                    </h3>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <h4>Payment Information</h4>
+
+    <div class="card mb-4">
+        <div class="card-body">
+            <p>
+                <strong>Payment Status:</strong>
+                <span class="badge @GetPaymentBadgeClass(order.PaymentStatus)">
+                    @order.PaymentStatus
+                </span>
+            </p>
+
+            <p class="mb-0 text-muted">
+                Payment processing is not available yet.
+                Your order has been recorded, but payment has not been completed.
+            </p>
+        </div>
+    </div>
+
+    <div class="mb-3">
+        <strong>Order Number:</strong>
+
+        <div class="input-group mt-1" style="max-width: 500px;">
+            <input class="form-control"
+                   value="@order.OrderNumber"
+                   readonly />
+
+            <button class="btn btn-outline-primary"
+                    @onclick="CopyOrderNumber">
+                <span class="bi bi-clipboard"></span>
+                Copy
+            </button>
+        </div>
+
+        @if (!string.IsNullOrEmpty(copyMessage))
+        {
+            <small class="text-success">@copyMessage</small>
+        }
+    </div>
+
+    <p>
+        <strong>Order Date:</strong>
+        @order.CreatedAt.ToLocalTime().ToString("dd MMMM yyyy, hh:mm tt")
+    </p>
+
+    <p>
+        <strong>Status:</strong>
+        <span class="badge @GetStatusBadgeClass(order.Status)">
+            @order.Status
+        </span>
+    </p>
+    <p><strong>Total:</strong> @order.TotalAmount.ToString("N0") MMK</p>
+
+    <hr class="my-4" />
+
+    <h4>Delivery Information</h4>
+
+    <div class="card mb-4">
+        <div class="card-body">
+            <p>
+                <strong>Recipient Name:</strong>
+                @order.RecipientName
+            </p>
+
+            <p>
+                <strong>Phone Number:</strong>
+                @order.PhoneNumber
+            </p>
+
+            <p>
+                <strong>Region / State:</strong>
+                @order.RegionOrState
+            </p>
+
+            <p>
+                <strong>Township:</strong>
+                @order.Township
+            </p>
+
+            <p class="mb-0">
+                <strong>Delivery Address:</strong>
+                @order.DeliveryAddress
+            </p>
+        </div>
+    </div>
+
+    <h4>Ordered Products</h4>
+
+    <p class="text-muted">
+        Total Items:
+        <strong>@order.OrderItems.Sum(item => item.Quantity)</strong>
+    </p>
+
+    <table class="table">
+        <thead>
+            <tr>
+                <th>Product</th>
+                <th>Unit Price</th>
+                <th>Quantity</th>
+                <th>Subtotal</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach(var item in order.OrderItems)
+            {
+                <tr>
+                    <td>@item.ProductName</td>
+                    <td>@item.UnitPrice.ToString("N0") MMK</td>
+                    <td>@item.Quantity</td>
+                    <td>@item.Subtotal.ToString("N0") MMK</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+    <div class="mt-4">
+        <a href="/order-history" class="btn btn-primary">
+            View Order History
+        </a>
+
+        <a href="/products" class="btn btn-outline-secondary ms-2">
+            Continue Shopping
+        </a>
+    </div>
+}
+
+@code {
+    [Parameter]
+    public int OrderId{ get; set; }
+
+    private Order? order;
+
+    private bool isLoading = true;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        isLoading = true;
+        copyMessage = "";
+
+        order = await OrderService.GetByIdAsync(OrderId);
+
+        isLoading = false;
+    }
+
+    private string GetStatusBadgeClass(string status)
+    {
+        return status switch
+        {
+            "Pending" => "bg-warning text-dark",
+            "Confirmed" => "bg-info text-dark",
+            "Processing" => "bg-primary",
+            "Shipped" => "bg-secondary",
+            "Delivered" => "bg-success",
+            "Cancelled" => "bg-danger",
+            _ => "bg-secondary"
+        };
+    }
+
+    private string copyMessage = "";
+
+    private async Task CopyOrderNumber()
+    {
+        await JS.InvokeVoidAsync(
+            "navigator.clipboard.writeText",
+            order!.OrderNumber);
+
+        copyMessage = "Order number copied!";
+    }
+
+    private string GetPaymentBadgeClass(string status)
+    {
+        return status switch
+        {
+            "Unpaid" => "bg-secondary",
+            "Pending Verification" => "bg-warning text-dark",
+            "Paid" => "bg-success",
+            "Failed" => "bg-danger",
+            "Refunded" => "bg-info text-dark",
+            _ => "bg-secondary"
+        };
+    }
+}

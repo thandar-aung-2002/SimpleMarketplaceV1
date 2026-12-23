@@ -1,0 +1,145 @@
+﻿@page "/cart"
+
+@using SimpleMarketplace.Models
+@using SimpleMarketplace.Services
+@inject CartService CartService
+
+<PageTitle>Shopping Cart</PageTitle>
+
+<h1>Shopping Cart</h1>
+
+@if(cartItems.Count == 0)
+{
+    <p>Your cart is empty</p>
+    <a href="/products" class="btn btn-primary">
+        Continue Shopping
+    </a>
+}
+else
+{
+    <table class="table">
+        <thead>
+            <tr>
+                <th>Product</th>
+                <th>Unit Price</th>
+                <th>Quantity</th>
+                <th>Subtotal</th>
+                <th>Action</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach(var item in cartItems)
+            {
+                <tr>
+                    <td>@item.ProductName</td>
+                    <td>@item.UnitPrice.ToString("N0") MMK</td>
+                    <td>
+                        <button class="btn btn-secondary btn-sm"
+                                @onclick="() => DecreaseQuantity(item.ProductId)">
+                            -
+                        </button>
+
+                        <span class="mx-2">@item.Quantity</span>
+
+                        <button class="btn btn-secondary btn-sm"
+                                @onclick="() => IncreaseQuantity(item.ProductId)">
+                            +
+                        </button>
+                    </td>
+                    <td>@((item.UnitPrice*item.Quantity).ToString("N0")) MMK</td>
+                    <td>
+                        <button class="btn btn-danger btn-sm"
+                                @onclick="() => RemoveItem(item.ProductId)">
+                            Remove
+                        </button>
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+
+    <div class="card mt-4">
+        <div class="card-body">
+            <h4>Cart Summary</h4>
+            <p>
+                Total Items @cartItems.Sum(item => item.Quantity)
+            </p>
+            <h3 class="text-primary">
+                Total: @CartService.GetTotal().ToString("N0") MMK
+            </h3>
+        </div>
+    </div>
+
+    <a href="/checkout" class="btn btn-success mt-3">
+        Proceed to Checkout
+    </a>
+    
+    <button class="btn btn-danger ms-2 mt-3"
+            @onclick="ShowClearConfirmation">
+        Clear Cart
+    </button>
+    @if (showClearConfirmation)
+    {
+        <div class="alert alert-warning mt-3">
+            <p>Are you sure you want to clear your entire cart?</p>
+
+            <button class="btn btn-danger"
+                    @onclick="ConfirmClearCart">
+                Confirm
+            </button>
+
+            <button class="btn btn-secondary"
+                    @onclick="CancelClearCart">
+                Cancel
+            </button>
+        </div>
+    }
+}
+
+@code {
+    private List<CartItem> cartItems = new();
+
+    private bool showClearConfirmation = false;
+
+    protected override void OnInitialized()
+    {
+        cartItems = CartService.GetItems();
+    }
+    private void RemoveItem(int productId)
+    {
+        CartService.RemoveFromCart(productId);
+
+        cartItems = CartService.GetItems();
+    }
+    private void IncreaseQuantity(int productId)
+    {
+        CartService.IncreaseQuantity(productId);
+
+        cartItems = CartService.GetItems();
+    }
+    private void DecreaseQuantity(int productId)
+    {
+        CartService.DecreaseQuantity(productId);
+
+        cartItems = CartService.GetItems();
+    }
+    private void ClearCart()
+    {
+        CartService.ClearCart();
+
+        cartItems = CartService.GetItems();
+    }
+    private void ShowClearConfirmation()
+    {
+        showClearConfirmation = true;
+    }
+    private void ConfirmClearCart()
+    {
+        ClearCart();
+        showClearConfirmation = false;
+    }
+    private void CancelClearCart()
+    {
+        showClearConfirmation = false;   
+    }
+}

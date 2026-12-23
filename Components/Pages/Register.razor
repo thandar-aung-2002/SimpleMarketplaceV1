@@ -1,0 +1,105 @@
+﻿@page "/register"
+
+@using SimpleMarketplace.Models
+@using Microsoft.AspNetCore.Identity
+
+@inject UserManager<ApplicationUser> UserManager
+@inject NavigationManager NavigationManager
+
+<PageTitle>Register</PageTitle>
+
+<h1>Create Account</h1>
+
+<p>Register to buy and sell on SimpleMarketplace.</p>
+
+@if (!string.IsNullOrEmpty(successMessage))
+{
+    <div class="alert alert-success">
+        @successMessage
+    </div>
+}
+
+@if (!string.IsNullOrEmpty(errorMessage))
+{
+    <div class="alert alert-danger">
+        @errorMessage
+    </div>
+}
+
+<EditForm Model="@registerModel"
+          OnValidSubmit="HandleRegister">
+
+    <DataAnnotationsValidator />
+
+    <ValidationSummary />
+
+    <div class="mb-3">
+        <label class="form-label">Full Name</label>
+        <InputText class="form-control"
+                   @bind-Value="registerModel.FullName" />
+        <ValidationMessage For="@(() => registerModel.FullName)" />
+    </div>
+
+    <div class="mb-3">
+        <label class="form-label">Email</label>
+        <InputText class="form-control"
+                   @bind-Value="registerModel.Email" />
+        <ValidationMessage For="@(() => registerModel.Email)" />
+    </div>
+
+    <div class="mb-3">
+        <label class="form-label">Password</label>
+        <InputText type="password"
+                   class="form-control"
+                   @bind-Value="registerModel.Password" />
+        <ValidationMessage For="@(() => registerModel.Password)" />
+    </div>
+
+    <div class="mb-3">
+        <label class="form-label">Confirm Password</label>
+        <InputText type="password"
+                   class="form-control"
+                   @bind-Value="registerModel.ConfirmPassword" />
+        <ValidationMessage For="@(() => registerModel.ConfirmPassword)" />
+    </div>
+
+    <button type="submit" class="btn btn-primary">
+        Register
+    </button>
+
+</EditForm>
+
+@code {
+    private RegisterModel registerModel = new();
+
+    private string errorMessage = "";
+    private string successMessage = "";
+
+    private async Task HandleRegister()
+    {
+        errorMessage = "";
+        successMessage = "";
+
+        var user = new ApplicationUser
+        {
+            UserName = registerModel.Email,
+            Email = registerModel.Email,
+            FullName = registerModel.FullName
+        };
+
+        var result = await UserManager.CreateAsync(
+            user,
+            registerModel.Password);
+
+        if (result.Succeeded)
+        {
+            successMessage = "Your account has been created successfully!";
+        }
+        else
+        {
+            errorMessage = string.Join(
+                " ",
+                result.Errors.Select(error => error.Description));
+        }
+    }
+}

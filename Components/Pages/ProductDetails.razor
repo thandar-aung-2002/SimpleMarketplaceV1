@@ -1,0 +1,71 @@
+﻿@page "/products/{Id:int}"
+
+@using SimpleMarketplace.Models
+@using SimpleMarketplace.Services
+@inject ProductService ProductService
+@inject CartService CartService
+
+@if(isLoading)
+{
+    <p>Loading product...</p>
+}
+else if(product == null)
+{
+    <h2>Product not found.</h2>
+    <a href="/products" class="btn btn-secondary">
+        Back to Products    
+    </a>
+}
+else
+{
+    <h1>@product.Name</h1>
+    <p>@product.Description</p>
+    <h3>@product.Price.ToString("N0") MMK</h3>
+    <button class="btn btn-primary"
+            @onclick="AddToCart">
+        Add to Cart
+    </button>
+    @if (!string.IsNullOrEmpty(cartMessage))
+    {
+        <p class="text-success mt-2">@cartMessage</p>
+    }
+
+    <a href="/products" class="btn btn-secondary">
+        Back to Products
+    </a>
+}
+
+@code {
+    [Parameter]
+    public int Id { get; set; }
+
+    private Product? product;
+
+    private bool isLoading = true;
+
+    private string? cartMessage;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        isLoading = true;
+
+        try
+        {
+            product = await ProductService.GetByIdAsync(Id);
+        }
+        finally
+        {
+            isLoading = false;
+        }        
+    }
+    private void AddToCart()
+    {
+        if(product == null)
+        {
+            return;
+        }
+        CartService.AddToCart(product);
+
+        cartMessage = $"{product.Name} added to cart successfully!";
+    }
+}

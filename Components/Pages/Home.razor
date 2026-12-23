@@ -1,0 +1,60 @@
+﻿@page "/"
+
+@using Microsoft.AspNetCore.Components.Authorization
+@using System.Security.Claims
+
+@inject AuthenticationStateProvider AuthenticationStateProvider
+
+<PageTitle>Home | SimpleMarketplace</PageTitle>
+
+<h1>Welcome to SimpleMarketplace!</h1>
+
+<p>Your marketplace starts here.</p>
+
+<h2>Explore Products</h2>
+
+<p>Discover products from different sellers.</p>
+
+<hr />
+
+<h3>Account Status</h3>
+
+@if (isLoading)
+{
+    <p>Checking account status...</p>
+}
+else if (isLoggedIn)
+{
+    <div class="alert alert-success">
+        <p><strong>Status:</strong> Logged in</p>
+        <p><strong>Email:</strong> @userEmail</p>
+    </div>
+}
+else
+{
+    <div class="alert alert-info">
+        <p>You are not logged in.</p>
+        <a href="/login" class="btn btn-primary">Login</a>
+        <a href="/register" class="btn btn-outline-primary">Register</a>
+    </div>
+}
+
+@code {
+    private bool isLoading = true;
+    private bool isLoggedIn;
+    private string userEmail = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        var authState =
+            await AuthenticationStateProvider.GetAuthenticationStateAsync();
+
+        var user = authState.User;
+
+        isLoggedIn = user.Identity?.IsAuthenticated ?? false;
+
+        userEmail = user.FindFirst(ClaimTypes.Email)?.Value ?? "";
+
+        isLoading = false;
+    }
+}
