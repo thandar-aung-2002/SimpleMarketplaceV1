@@ -6,8 +6,6 @@
 @inject IJSRuntime JS
 
 <PageTitle>Order Confirmation</PageTitle>
-<h1>Order Confirmation</h1>
-
 @if (isLoading)
 {
     <p>Loading order information...</p>
@@ -19,7 +17,7 @@ else if(order == null)
         <p>We couldn't find the requested order.</p>
     </div>
 
-    <a href="/products" class="btn btn-primary">
+    <a href="/browse-products" class="btn btn-primary">
         Back to Products
     </a>
 }
@@ -29,6 +27,28 @@ else
         <h4>Thank you for your order!</h4>
         <p>Your order has been placed successfully.</p>
     </div>
+
+    <table class="table">
+        <thead>
+            <tr>
+                <th>Product</th>
+                <th>Unit Price</th>
+                <th>Quantity</th>
+                <th>Subtotal</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach(var item in order.OrderItems)
+            {
+                <tr>
+                    <td>@item.ProductName</td>
+                    <td>@item.UnitPrice.ToString("N0") MMK</td>
+                    <td>@item.Quantity</td>
+                    <td>@item.Subtotal.ToString("N0") MMK</td>
+                </tr>
+            }
+        </tbody>
+    </table>
 
     <h4>Order Summary</h4>
 
@@ -183,33 +203,12 @@ else
         <strong>@order.OrderItems.Sum(item => item.Quantity)</strong>
     </p>
 
-    <table class="table">
-        <thead>
-            <tr>
-                <th>Product</th>
-                <th>Unit Price</th>
-                <th>Quantity</th>
-                <th>Subtotal</th>
-            </tr>
-        </thead>
-        <tbody>
-            @foreach(var item in order.OrderItems)
-            {
-                <tr>
-                    <td>@item.ProductName</td>
-                    <td>@item.UnitPrice.ToString("N0") MMK</td>
-                    <td>@item.Quantity</td>
-                    <td>@item.Subtotal.ToString("N0") MMK</td>
-                </tr>
-            }
-        </tbody>
-    </table>
     <div class="mt-4">
         <a href="/order-history" class="btn btn-primary">
             View Order History
         </a>
 
-        <a href="/products" class="btn btn-outline-secondary ms-2">
+        <a href="/browse-products" class="btn btn-outline-secondary ms-2">
             Continue Shopping
         </a>
     </div>

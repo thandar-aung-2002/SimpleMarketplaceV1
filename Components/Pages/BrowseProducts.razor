@@ -1,0 +1,133 @@
+
+@page "/browse-products"
+@rendermode InteractiveServer
+@using SimpleMarketplace.Models
+@using SimpleMarketplace.Services
+@inject ProductService ProductService
+@inject CartService CartService
+
+<PageTitle>Products | SimpleMarketplace</PageTitle>
+
+<h1>Products</h1>
+
+<p>Discover products from our marketplace.</p>
+
+<table class="table">
+    <thead>
+        <tr>
+            <th>Product ID</th>
+            <th>Product Name</th>
+            <th>Description</th>
+            <th>Price</th>
+            <th>Action</th>
+        </tr>
+    </thead>
+    <tbody>
+        @if(products.Count == 0)
+        {
+            <tr>
+                <td colspan="5">No products available.</td>
+            </tr>
+        }
+        else
+        {
+            @foreach (var product in products)
+            {
+                <tr>
+                    <td>@product.Id</td>
+                    <td>
+                        <a href="@($"/products/{product.Id}")">
+                            @product.Name
+                        </a>                            
+                    </td>
+                    <td>@product.Description</td>
+                    <td>@product.Price.ToString("N0") MMK</td>
+                    <td>
+                        <button class="btn btn-warning btn-sm"
+                            @onclick="() => AddToCart(product)">
+                            Add To Cart
+                        </button>
+                    </td>
+                </tr>
+            }
+        }
+        
+    </tbody>
+</table>
+
+@code {
+    private List<Product> products = new();
+
+    private Product newProduct = new();
+
+    private Product? editingProduct;
+
+    private List<Product> deletedProducts = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        products = await ProductService.GetAllAsync();
+
+        deletedProducts = await ProductService.GetDeletedAsync();
+    }
+
+    private void AddToCart(Product product)
+    {
+        if(product == null)
+        {
+            return;
+        }
+        CartService.AddToCart(product);
+    }
+
+    private async Task CreateProduct()
+    {
+        await ProductService.CreateAsync(newProduct);
+
+        products = await ProductService.GetAllAsync();
+
+        newProduct = new Product();
+    }
+
+    private async Task EditProduct(int id)
+    {
+        editingProduct = await ProductService.GetByIdAsync(id);
+    }
+
+    private void CancelEdit()
+    {
+        editingProduct = null;
+    }
+
+    private async Task UpdateProduct()
+    {
+        if(editingProduct == null)
+        {
+            return;
+        }
+
+        await ProductService.UpdateAsync(editingProduct);
+
+        products = await ProductService.GetAllAsync();
+
+        editingProduct = null;
+    }
+
+    private async Task DeleteProduct(int id)
+    {
+        await ProductService.DeleteAsync(id);
+
+        products = await ProductService.GetAllAsync();
+
+        deletedProducts = await ProductService.GetDeletedAsync();
+    }
+
+    private async Task RestoreProduct(int id)
+    {
+        await ProductService.RestoreAsync(id);
+
+        products = await ProductService.GetAllAsync();
+
+        deletedProducts = await ProductService.GetDeletedAsync();
+    }
+}
