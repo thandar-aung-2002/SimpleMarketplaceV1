@@ -1,0 +1,109 @@
+@page "/profile"
+@attribute [Microsoft.AspNetCore.Authorization.Authorize]
+@using SimpleMarketplace.Models
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.AspNetCore.Components.Authorization
+@inject UserManager<ApplicationUser> UserManager
+@inject AuthenticationStateProvider AuthenticationStateProvider
+
+<PageTitle>My Profile | SimpleMarketplace</PageTitle>
+
+<h1>My Profile</h1>
+<p>Manage the account details used for buying and selling.</p>
+
+@if (isLoading)
+{
+    <p>Loading your profile...</p>
+}
+else if (profile == null)
+{
+    <div class="alert alert-danger" role="alert">We couldn't load your profile. Please sign in again.</div>
+}
+else
+{
+    @if (!string.IsNullOrWhiteSpace(statusMessage))
+    {
+        <div class="alert @statusClass" role="alert">@statusMessage</div>
+    }
+
+    <EditForm Model="profile" OnValidSubmit="SaveProfile">
+        <DataAnnotationsValidator />
+        <ValidationSummary />
+
+        <div class="mb-3">
+            <label class="form-label">Full Name</label>
+            <InputText class="form-control" @bind-Value="profile.FullName" />
+            <ValidationMessage For="@(() => profile.FullName)" class="text-danger" />
+        </div>
+
+        <div class="mb-3">
+            <label class="form-label">Email</label>
+            <input class="form-control" value="@profile.Email" readonly />
+            <div class="form-text">Contact support if you need to change your email address.</div>
+        </div>
+
+        <div class="mb-3">
+            <label class="form-label">Phone Number</label>
+            <InputText class="form-control" @bind-Value="profile.PhoneNumber" />
+        </div>
+
+        <button type="submit" class="btn btn-primary" disabled="@isSaving">
+            @(isSaving ? "Saving..." : "Save Profile")
+        </button>
+    </EditForm>
+}
+
+@code {
+    private ApplicationUser? profile;
+    private bool isLoading = true;
+    private bool isSaving;
+    private string statusMessage = "";
+    private string statusClass = "alert-success";
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            var authState = await AuthenticationStateProvider.GetAuthenticationStateAsync();
+            profile = await UserManager.GetUserAsync(authState.User);
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private async Task SaveProfile()
+    {
+        if (profile == null || isSaving)
+        {
+            return;
+        }
+
+        isSaving = true;
+        statusMessage = "";
+        try
+        {
+            var result = await UserManager.UpdateAsync(profile);
+            if (result.Succeeded)
+            {
+                statusClass = "alert-success";
+                statusMessage = "Your profile was saved.";
+            }
+            else
+            {
+                statusClass = "alert-danger";
+                statusMessage = string.Join(" ", result.Errors.Select(error => error.Description));
+            }
+        }
+        catch
+        {
+            statusClass = "alert-danger";
+            statusMessage = "We couldn't save your profile. Please try again.";
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+}

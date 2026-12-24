@@ -1,15 +1,37 @@
 ﻿
 @page "/products"
+@page "/sell-product"
+@page "/my-listings"
 @rendermode InteractiveServer
 @using SimpleMarketplace.Models
 @using SimpleMarketplace.Services
 @inject ProductService ProductService
+@inject ProductImageService ProductImageService
+@inject StoreService StoreService
+@attribute [Microsoft.AspNetCore.Authorization.Authorize]
 
 <PageTitle>Products | SimpleMarketplace</PageTitle>
 
 <h1>Products</h1>
 
 <p>Discover products from our marketplace.</p>
+
+@if (store == null)
+{
+    <div class="alert alert-info d-flex flex-wrap align-items-center justify-content-between gap-2">
+        <span>Create your store before listing products. Product ownership is tied to your store.</span>
+        <a class="btn btn-primary btn-sm" href="/my-store">Set up my store</a>
+    </div>
+}
+else
+{
+    <div class="alert @(store.IsSuspended ? "alert-warning" : "alert-light")">Store: <strong>@store.Name</strong>@(store.IsSuspended ? " — suspended; your products cannot be purchased." : "")</div>
+}
+
+@if (!string.IsNullOrWhiteSpace(statusMessage))
+{
+    <div class="alert @statusClass" role="alert">@statusMessage</div>
+}
 
 <h2>Add New Product</h2>
 
@@ -28,9 +50,59 @@
     </div>
 
     <div class="mb-3">
+        <label>Product Image</label>
+        <InputFile class="form-control" accept="image/jpeg,image/png,image/webp" OnChange="ChooseNewImage" />
+        @if (newImageFile != null)
+        {
+            <small class="text-muted">Selected: @newImageFile.Name</small>
+        }
+    </div>
+
+    <div class="form-check mb-3">
+        <InputCheckbox class="form-check-input" @bind-Value="newProduct.IsVariantProduct" />
+        <label class="form-check-label">This product has selectable options (such as size or color)</label>
+    </div>
+
+    <div class="mb-3">
+        <label>Category</label>
+        <InputSelect class="form-select" @bind-Value="newProduct.CategoryId">
+            <option value="">Choose a category</option>
+            @foreach (var category in categories)
+            {
+                <option value="@category.Id">@category.Name</option>
+            }
+        </InputSelect>
+    </div>
+
+    @if (!newProduct.IsVariantProduct)
+    {
+    <div class="mb-3">
+        <label>On-hand Stock</label>
+        <InputNumber class="form-control" @bind-Value="newProduct.StockQuantity" min="0" max="1000000" step="0.001" />
+    </div>
+
+    <div class="mb-3">
+        <label>Unit</label>
+        <InputSelect class="form-select" @bind-Value="newProduct.Unit">
+            @foreach (var unit in InventoryUnits.All) { <option value="@unit">@unit</option> }
+        </InputSelect>
+    </div>
+
+    <div class="mb-3">
+        <label>Low-stock threshold</label>
+        <InputNumber class="form-control" @bind-Value="newProduct.LowStockThreshold" min="0" max="1000000" step="0.001" />
+    </div>
+
+    <div class="mb-3">
         <label>price</label>
         <InputNumber class="form-control" @bind-Value="newProduct.Price"/>
     </div>
+    }
+    else
+    {
+        <div class="mb-3"><label>Unit shared by all options</label><InputSelect class="form-select" @bind-Value="newProduct.Unit">@foreach (var unit in InventoryUnits.All) { <option value="@unit">@unit</option> }</InputSelect></div>
+        <div class="alert alert-info">Create this product first, then add options with separate prices and inventory.</div>
+    }
 
     <button type="submit" class="btn btn-primary">
         Save Product
@@ -48,6 +120,11 @@
         <DataAnnotationsValidator/>
         <ValidationSummary/>
 
+        <div class="form-check mb-3">
+            <InputCheckbox class="form-check-input" @bind-Value="editingProduct.IsVariantProduct" />
+            <label class="form-check-label">This product has selectable options</label>
+        </div>
+
         <div class="mb-3">
             <label>Product Name</label>
             <InputText class="form-control"
@@ -61,10 +138,67 @@
         </div>
 
         <div class="mb-3">
+            <label>Product Image</label>
+            @if (!string.IsNullOrWhiteSpace(editingProduct.ImageUrl))
+            {
+                <img src="@editingProduct.ImageUrl" alt="Current product image" class="d-block mb-2 rounded" style="max-width: 240px; max-height: 180px; object-fit: cover;" />
+            }
+            <InputFile class="form-control" accept="image/jpeg,image/png,image/webp" OnChange="ChooseEditImage" />
+            @if (editImageFile != null)
+            {
+                <small class="text-muted">Selected: @editImageFile.Name</small>
+            }
+        </div>
+
+        <div class="mb-3">
+            <label>Category</label>
+            <InputSelect class="form-select" @bind-Value="editingProduct.CategoryId">
+                <option value="">Choose a category</option>
+                @foreach (var category in categories)
+                {
+                    <option value="@category.Id">@category.Name</option>
+                }
+            </InputSelect>
+        </div>
+
+        @if (!editingProduct.IsVariantProduct)
+        {
+        <div class="mb-3">
+            <label>On-hand Stock</label>
+            <InputNumber class="form-control" @bind-Value="editingProduct.StockQuantity" min="0" max="1000000" step="0.001" />
+        </div>
+
+        <div class="mb-3">
+            <label>Unit</label>
+            <InputSelect class="form-select" @bind-Value="editingProduct.Unit">
+                @foreach (var unit in InventoryUnits.All) { <option value="@unit">@unit</option> }
+            </InputSelect>
+            <div class="form-text">The unit cannot change after this product is ordered.</div>
+        </div>
+
+        <div class="mb-3">
+            <label>Low-stock threshold</label>
+            <InputNumber class="form-control" @bind-Value="editingProduct.LowStockThreshold" min="0" max="1000000" step="0.001" />
+        </div>
+
+        @if (editingProduct.StockQuantity != originalEditingStock)
+        {
+            <div class="mb-3">
+                <label>Reason for stock adjustment</label>
+                <InputText class="form-control" @bind-Value="stockAdjustmentReason" maxlength="500" />
+            </div>
+        }
+
+        <div class="mb-3">
             <label>Price</label>
             <InputNumber class="form-control"
                 @bind-Value="editingProduct.Price" />
         </div>
+        }
+        else
+        {
+            <div class="mb-3"><label>Unit shared by all options</label><InputSelect class="form-select" @bind-Value="editingProduct.Unit">@foreach (var unit in InventoryUnits.All) { <option value="@unit">@unit</option> }</InputSelect><div class="form-text">The unit cannot change after this product is ordered.</div></div>
+        }
 
         <button type="submit"
             class="btn btn-success">
@@ -78,6 +212,52 @@
         </button>
     
     </EditForm>
+
+    @if (editingProduct.IsVariantProduct)
+    {
+        <section class="card card-body mt-4">
+            <h3>Product options</h3>
+            @if (editingProduct.Variants.Count > 0)
+            {
+                <div class="table-responsive"><table class="table align-middle"><thead><tr><th>Option</th><th>SKU</th><th>Price</th><th>On hand</th><th>Available</th><th>Status</th><th></th></tr></thead><tbody>
+                    @foreach (var variant in editingProduct.Variants)
+                    {
+                        <tr @key="variant.Id"><td>@variant.Name</td><td>@variant.Sku</td><td>@variant.Price.ToString("N0") MMK</td><td>@variant.StockQuantity.ToString("0.###") @editingProduct.Unit</td><td>@variant.AvailableStock.ToString("0.###")</td><td>@(variant.IsActive ? "Active" : "Archived")</td><td>@if (variant.IsActive) { <button class="btn btn-sm btn-outline-primary" @onclick="() => EditVariant(variant)">Edit</button> <button class="btn btn-sm btn-outline-danger" @onclick="() => DeactivateVariant(variant.Id)">Archive</button> }</td></tr>
+                    }
+                </tbody></table></div>
+            }
+            <EditForm Model="variantDraft" OnValidSubmit="AddVariant">
+                <DataAnnotationsValidator />
+                <div class="row g-2 align-items-end">
+                    <div class="col-md-3"><label class="form-label">Option name</label><InputText class="form-control" @bind-Value="variantDraft.Name" /></div>
+                    <div class="col-md-2"><label class="form-label">SKU</label><InputText class="form-control" @bind-Value="variantDraft.Sku" /></div>
+                    <div class="col-md-2"><label class="form-label">Price</label><InputNumber class="form-control" @bind-Value="variantDraft.Price" min="0.01" step="0.01" /></div>
+                    <div class="col-md-2"><label class="form-label">On-hand</label><InputNumber class="form-control" @bind-Value="variantDraft.Stock" min="0" step="0.001" /></div>
+                    <div class="col-md-2"><label class="form-label">Low-stock threshold</label><InputNumber class="form-control" @bind-Value="variantDraft.LowStockThreshold" min="0" step="0.001" /></div>
+                    <div class="col-md-1 d-grid"><button class="btn btn-primary" type="submit">Add</button></div>
+                </div>
+            </EditForm>
+            @if (editingVariant != null)
+            {
+                <EditForm Model="editingVariant" OnValidSubmit="SaveVariant" class="border rounded p-3 mt-3">
+                    <h4>Edit @editingVariant.Name</h4>
+                    <DataAnnotationsValidator />
+                    <div class="row g-2">
+                        <div class="col-md-3"><label class="form-label">Option name</label><InputText class="form-control" @bind-Value="editingVariant.Name" /></div>
+                        <div class="col-md-2"><label class="form-label">SKU</label><InputText class="form-control" @bind-Value="editingVariant.Sku" /></div>
+                        <div class="col-md-2"><label class="form-label">Price</label><InputNumber class="form-control" @bind-Value="editingVariant.Price" min="0.01" step="0.01" /></div>
+                        <div class="col-md-2"><label class="form-label">On hand</label><InputNumber class="form-control" @bind-Value="editingVariant.Stock" min="0" step="0.001" /></div>
+                        <div class="col-md-2"><label class="form-label">Low-stock threshold</label><InputNumber class="form-control" @bind-Value="editingVariant.LowStockThreshold" min="0" step="0.001" /></div>
+                        @if (editingVariant.Stock != editingVariant.OriginalStock)
+                        {
+                            <div class="col-md-8"><label class="form-label">Reason for stock adjustment</label><InputText class="form-control" @bind-Value="editingVariant.StockReason" maxlength="500" /></div>
+                        }
+                        <div class="col-12"><button class="btn btn-success" type="submit">Save option</button> <button class="btn btn-outline-secondary" type="button" @onclick="() => editingVariant = null">Cancel</button></div>
+                    </div>
+                </EditForm>
+            }
+        </section>
+    }
 }
 
 <table class="table">
@@ -86,6 +266,8 @@
             <th>Product ID</th>
             <th>Product Name</th>
             <th>Description</th>
+            <th>Category</th>
+            <th>Stock</th>
             <th>Price</th>
             <th>Action</th>
         </tr>
@@ -94,7 +276,7 @@
         @if(products.Count == 0)
         {
             <tr>
-                <td colspan="5">No products available.</td>
+                <td colspan="7">You have no active listings yet.</td>
             </tr>
         }
         else
@@ -109,7 +291,9 @@
                         </a>                            
                     </td>
                     <td>@product.Description</td>
-                    <td>@product.Price.ToString("N0") MMK</td>
+                    <td>@(product.Category?.Name ?? "Uncategorized")</td>
+                    <td>@(product.IsVariantProduct ? product.Variants.Count : product.AvailableStock)@(product.IsVariantProduct ? " options" : $" {product.Unit} available")</td>
+                    <td>@(product.IsVariantProduct ? $"From {product.DisplayPrice:N0}" : product.Price.ToString("N0")) MMK</td>
                     <td>
                         <button class="btn btn-warning btn-sm"
                             @onclick="() => EditProduct(product.Id)">
@@ -134,6 +318,8 @@
             <th>Product ID</th>
             <th>Product Name</th>
             <th>Description</th>
+            <th>Category</th>
+            <th>Stock</th>
             <th>Price</th>
             <th>Action</th>
         </tr>
@@ -142,7 +328,7 @@
         @if(deletedProducts.Count == 0)
         {
             <tr>
-                <td colspan="5">No deleted products.</td>
+                <td colspan="7">No deleted listings.</td>
             </tr>
         }
         else
@@ -153,6 +339,8 @@
                     <td>@product.Id</td>
                     <td>@product.Name</td>
                     <td>@product.Description</td>
+                    <td>@(product.Category?.Name ?? "Uncategorized")</td>
+                    <td>@product.StockQuantity.ToString("0.###") @product.Unit on hand</td>
                     <td>@product.Price.ToString("N0") MMK</td>
                     <td>
                         <button class="btn btn-success btn-sm"
@@ -169,37 +357,155 @@
 
 @code {
     private List<Product> products = new();
+    private Store? store;
 
     private Product newProduct = new();
 
     private Product? editingProduct;
 
     private List<Product> deletedProducts = new();
+    private List<Category> categories = new();
+    private IBrowserFile? newImageFile;
+    private IBrowserFile? editImageFile;
+    private string statusMessage = "";
+    private string statusClass = "alert-danger";
+    private decimal originalEditingStock;
+    private string stockAdjustmentReason = "";
+    private VariantDraft variantDraft = new();
+    private VariantEditDraft? editingVariant;
 
     protected override async Task OnInitializedAsync()
     {
-        products = await ProductService.GetAllAsync();
-
-        deletedProducts = await ProductService.GetDeletedAsync();
+        store = await StoreService.GetMineAsync();
+        categories = await ProductService.GetCategoriesAsync();
+        await RefreshListingsAsync();
     }
 
     private async Task CreateProduct()
     {
-        await ProductService.CreateAsync(newProduct);
+        string? uploadedImagePath = null;
+        statusMessage = "";
+        try
+        {
+            if (newImageFile != null)
+            {
+                uploadedImagePath = await ProductImageService.SaveAsync(newImageFile);
+                newProduct.ImageUrl = uploadedImagePath;
+            }
 
-        products = await ProductService.GetAllAsync();
-
-        newProduct = new Product();
+            await ProductService.CreateAsync(newProduct);
+            var variantProduct = newProduct.IsVariantProduct;
+            var createdProductId = newProduct.Id;
+            await RefreshListingsAsync();
+            newProduct = new Product();
+            if (variantProduct)
+            {
+                editingProduct = await ProductService.GetSellerProductByIdAsync(createdProductId);
+            }
+            newImageFile = null;
+            statusClass = "alert-success";
+            statusMessage = "Your product listing was created.";
+        }
+        catch (Exception ex)
+        {
+            statusClass = "alert-danger";
+            if (uploadedImagePath != null)
+            {
+                ProductImageService.DeleteIfLocal(uploadedImagePath);
+            }
+            statusMessage = ex is InvalidOperationException
+                ? ex.Message
+                : "We couldn't create the listing. Please try again.";
+        }
     }
 
     private async Task EditProduct(int id)
     {
-        editingProduct = await ProductService.GetByIdAsync(id);
+        editingProduct = await ProductService.GetSellerProductByIdAsync(id);
+        originalEditingStock = editingProduct?.StockQuantity ?? 0;
+        stockAdjustmentReason = "";
     }
 
     private void CancelEdit()
     {
         editingProduct = null;
+    }
+
+    private async Task AddVariant()
+    {
+        if (editingProduct == null) return;
+        try
+        {
+            await ProductService.AddVariantAsync(editingProduct.Id, variantDraft.Name, variantDraft.Sku,
+                variantDraft.Price, variantDraft.Stock, variantDraft.LowStockThreshold);
+            var productId = editingProduct.Id;
+            editingProduct = await ProductService.GetSellerProductByIdAsync(productId);
+            variantDraft = new VariantDraft();
+            await RefreshListingsAsync();
+            statusClass = "alert-success";
+            statusMessage = "Product option added.";
+        }
+        catch (Exception ex)
+        {
+            statusClass = "alert-danger";
+            statusMessage = ex is InvalidOperationException or UnauthorizedAccessException
+                ? ex.Message
+                : "We couldn't add that product option.";
+        }
+    }
+
+    private void EditVariant(ProductVariant variant) => editingVariant = new VariantEditDraft
+    {
+        Id = variant.Id,
+        Name = variant.Name,
+        Sku = variant.Sku,
+        Price = variant.Price,
+        Stock = variant.StockQuantity,
+        OriginalStock = variant.StockQuantity,
+        LowStockThreshold = variant.LowStockThreshold
+    };
+
+    private async Task SaveVariant()
+    {
+        if (editingVariant == null || editingProduct == null) return;
+        try
+        {
+            await ProductService.UpdateVariantAsync(editingVariant.Id, editingVariant.Name, editingVariant.Sku,
+                editingVariant.Price, editingVariant.Stock, editingVariant.LowStockThreshold,
+                editingVariant.Stock == editingVariant.OriginalStock ? null : editingVariant.StockReason);
+            var productId = editingProduct.Id;
+            editingProduct = await ProductService.GetSellerProductByIdAsync(productId);
+            editingVariant = null;
+            await RefreshListingsAsync();
+            statusClass = "alert-success";
+            statusMessage = "Product option updated.";
+        }
+        catch (Exception ex)
+        {
+            statusClass = "alert-danger";
+            statusMessage = ex is InvalidOperationException or UnauthorizedAccessException ? ex.Message : "We couldn't update that option.";
+        }
+    }
+
+    private async Task DeactivateVariant(int variantId)
+    {
+        if (editingProduct == null) return;
+        try
+        {
+            var productId = editingProduct.Id;
+            await ProductService.DeactivateVariantAsync(variantId);
+            editingProduct = await ProductService.GetSellerProductByIdAsync(productId);
+            await RefreshListingsAsync();
+            statusClass = "alert-success";
+            statusMessage = "Product option archived. Order history was preserved.";
+        }
+        catch (Exception ex)
+        {
+            statusClass = "alert-danger";
+            statusMessage = ex is InvalidOperationException or UnauthorizedAccessException
+                ? ex.Message
+                : "We couldn't archive that option.";
+        }
     }
 
     private async Task UpdateProduct()
@@ -209,28 +515,93 @@
             return;
         }
 
-        await ProductService.UpdateAsync(editingProduct);
+        string? uploadedImagePath = null;
+        var previousImagePath = editingProduct.ImageUrl;
+        statusMessage = "";
+        try
+        {
+            if (editImageFile != null)
+            {
+                uploadedImagePath = await ProductImageService.SaveAsync(editImageFile);
+                editingProduct.ImageUrl = uploadedImagePath;
+            }
 
-        products = await ProductService.GetAllAsync();
+            await ProductService.UpdateAsync(editingProduct, stockAdjustmentReason);
+            if (uploadedImagePath != null)
+            {
+                ProductImageService.DeleteIfLocal(previousImagePath);
+            }
 
-        editingProduct = null;
+            await RefreshListingsAsync();
+            editingProduct = null;
+            stockAdjustmentReason = "";
+            editImageFile = null;
+            statusClass = "alert-success";
+            statusMessage = "Your product listing was updated.";
+        }
+        catch (Exception ex)
+        {
+            statusClass = "alert-danger";
+            if (uploadedImagePath != null)
+            {
+                ProductImageService.DeleteIfLocal(uploadedImagePath);
+            }
+            statusMessage = ex is InvalidOperationException
+                ? ex.Message
+                : "We couldn't update the listing. Please try again.";
+        }
     }
 
     private async Task DeleteProduct(int id)
     {
         await ProductService.DeleteAsync(id);
 
-        products = await ProductService.GetAllAsync();
-
-        deletedProducts = await ProductService.GetDeletedAsync();
+        await RefreshListingsAsync();
     }
 
     private async Task RestoreProduct(int id)
     {
         await ProductService.RestoreAsync(id);
 
-        products = await ProductService.GetAllAsync();
+        await RefreshListingsAsync();
+    }
 
-        deletedProducts = await ProductService.GetDeletedAsync();
+    private async Task RefreshListingsAsync()
+    {
+        products = await ProductService.GetSellerProductsAsync();
+        deletedProducts = await ProductService.GetSellerProductsAsync(includeDeleted: true);
+    }
+
+    private void ChooseNewImage(InputFileChangeEventArgs args)
+    {
+        newImageFile = args.File;
+    }
+
+    private void ChooseEditImage(InputFileChangeEventArgs args)
+    {
+        editImageFile = args.File;
+    }
+
+    private sealed class VariantDraft
+    {
+        [System.ComponentModel.DataAnnotations.Required, System.ComponentModel.DataAnnotations.StringLength(100)]
+        public string Name { get; set; } = "";
+        [System.ComponentModel.DataAnnotations.StringLength(64)]
+        public string? Sku { get; set; }
+        public decimal Price { get; set; } = 1;
+        public decimal Stock { get; set; }
+        public decimal LowStockThreshold { get; set; }
+    }
+
+    private sealed class VariantEditDraft
+    {
+        public int Id { get; set; }
+        public string Name { get; set; } = "";
+        public string? Sku { get; set; }
+        public decimal Price { get; set; }
+        public decimal Stock { get; set; }
+        public decimal OriginalStock { get; set; }
+        public decimal LowStockThreshold { get; set; }
+        public string StockReason { get; set; } = "";
     }
 }

@@ -1,11 +1,13 @@
 ﻿@page "/checkout"
 
 @using Microsoft.AspNetCore.Components.Forms
+@using System.ComponentModel.DataAnnotations
 @using SimpleMarketplace.Models
 @using SimpleMarketplace.Services
 @inject CartService CartService
 @inject OrderService OrderService
 @inject NavigationManager NavigationManager
+@attribute [Microsoft.AspNetCore.Authorization.Authorize]
 
 <PageTitle>Checkout</PageTitle>
 
@@ -28,6 +30,7 @@ else
         <thead>
             <tr>
                 <th>Product</th>
+                <th>Seller</th>
                 <th>Unit Price</th>
                 <th>Quantity</th>
                 <th>Subtotal</th>
@@ -38,7 +41,17 @@ else
             @foreach(var item in cartItems)
             {
                 <tr>
-                    <td>@item.ProductName</td>
+                    <td>@item.ProductName@if (!string.IsNullOrWhiteSpace(item.VariantName)) { <span class="text-muted"> · @item.VariantName</span> }</td>
+                    <td>
+                        @if (item.StoreId.HasValue)
+                        {
+                            <a href="@($"/stores/{item.StoreId}")">@item.SellerDisplayName</a>
+                        }
+                        else
+                        {
+                            @item.SellerDisplayName
+                        }
+                    </td>
                     <td>@item.UnitPrice.ToString("N0") MMK</td>
                     <td>@item.Quantity</td>
                     <td>@((item.UnitPrice*item.Quantity).ToString("N0")) MMK</td>
@@ -48,7 +61,7 @@ else
     </table>
 
     <h3 class="text-primary">
-        Total: @CartService.GetTotal().ToString("N0") MMK
+        Total: @cartItems.Sum(item => item.UnitPrice * item.Quantity).ToString("N0") MMK
     </h3>
 
     <h3 class="mt-4">Delivery Information</h3>
@@ -61,28 +74,28 @@ else
             <label class="form-label">Recipient Name</label>
             <InputText class="form-control"
                        @bind-Value="deliveryInformation.RecipientName" />
-            <ValidationMessage For="@(() => deliveryInformation.RecipientName)" />
+            <ValidationMessage For="@(() => deliveryInformation.RecipientName)" class="text-danger" />
         </div>
 
         <div class="mb-3">
             <label class="form-label">Contact Phone Number</label>
             <InputText class="form-control"
                        @bind-Value="deliveryInformation.PhoneNumber" />
-            <ValidationMessage For="@(() => deliveryInformation.PhoneNumber)" />
+            <ValidationMessage For="@(() => deliveryInformation.PhoneNumber)" class="text-danger" />
         </div>
 
         <div class="mb-3">
             <label class="form-label">Region / State</label>
             <InputText class="form-control"
                        @bind-Value="deliveryInformation.RegionOrState" />
-            <ValidationMessage For="@(() => deliveryInformation.RegionOrState)" />
+            <ValidationMessage For="@(() => deliveryInformation.RegionOrState)" class="text-danger" />
         </div>
 
         <div class="mb-3">
             <label class="form-label">Township</label>
             <InputText class="form-control"
                        @bind-Value="deliveryInformation.Township" />
-            <ValidationMessage For="@(() => deliveryInformation.Township)" />
+            <ValidationMessage For="@(() => deliveryInformation.Township)" class="text-danger" />
         </div>
 
         <div class="mb-3">
@@ -90,19 +103,22 @@ else
             <InputTextArea class="form-control"
                            rows="3"
                            @bind-Value="deliveryInformation.Address" />
-            <ValidationMessage For="@(() => deliveryInformation.Address)" />
+            <ValidationMessage For="@(() => deliveryInformation.Address)" class="text-danger" />
         </div>
         <div class="mt-4">
-            <button type="submit" class="btn btn-primary">
-                Continue
+            <button type="submit" class="btn btn-primary" disabled="@isSubmitting">
+                @(isSubmitting ? "Placing order..." : "Place Order")
             </button>
+            <a href="/cart" class="btn btn-secondary ms-2">
+                Back to Cart
+            </a>
         </div>
     </EditForm>    
 }
-@if (!string.IsNullOrEmpty(successMessage))
+@if (!string.IsNullOrEmpty(statusMessage))
 {
-    <div class="alert alert-success mt-3">
-        @successMessage
+    <div class="alert @statusAlertClass mt-3" role="alert">
+        @statusMessage
     </div>
 }
 
@@ -111,13 +127,22 @@ else
 
     private DeliveryInformation deliveryInformation = new();
 
-    private string successMessage = "";
+    private string statusMessage = "";
+    private string statusAlertClass = "alert-danger";
+    private bool isSubmitting;
 
     private EditContext editContext = default!;
 
-    protected override void OnInitialized()
+    protected override async Task OnInitializedAsync()
     {
-        cartItems = CartService.GetItems();
+        try
+        {
+            cartItems = await CartService.GetItemsAsync();
+        }
+        catch
+        {
+            statusMessage = "We couldn't load your saved cart. Please refresh the page and try again.";
+        }
 
         editContext = new EditContext(deliveryInformation);
 
@@ -125,29 +150,52 @@ else
     }
     private async Task HandleValidSubmit()
     {
-        try{
+        if (isSubmitting)
+        {
+            return;
+        }
+
+        isSubmitting = true;
+        statusMessage = "";
+        try
+        {
             int orderId = await OrderService.CreateOrderAsync(
                 deliveryInformation,
                 cartItems
             );
 
-            CartService.ClearCart();
             cartItems.Clear();
 
             NavigationManager.NavigateTo(
                 $"/order-confirmation/{orderId}"
             );
         }
-        catch(Exception ex)
+        catch (UnauthorizedAccessException)
         {
-            successMessage = $"Failed to create order: {ex.Message}";
+            statusMessage = "Please log in before placing your order.";
+        }
+        catch (ValidationException ex)
+        {
+            statusMessage = ex.Message;
+        }
+        catch (InvalidOperationException ex)
+        {
+            statusMessage = ex.Message;
+        }
+        catch
+        {
+            statusMessage = "We couldn't place your order because of a temporary problem. Your cart is still saved; please try again.";
+        }
+        finally
+        {
+            isSubmitting = false;
         }
     }
     private void HandleFieldChanged(
         object? sender,
         Microsoft.AspNetCore.Components.Forms.FieldChangedEventArgs e)
     {
-        successMessage = "";
+        statusMessage = "";
     }
     
 }

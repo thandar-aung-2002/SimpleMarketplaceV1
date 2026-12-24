@@ -2,8 +2,12 @@
 
 @using SimpleMarketplace.Models
 @using SimpleMarketplace.Services
+@using Microsoft.AspNetCore.Components.Authorization
 @inject ProductService ProductService
+@inject ProductReviewService ProductReviewService
 @inject CartService CartService
+@inject AuthenticationStateProvider AuthenticationStateProvider
+@inject NavigationManager NavigationManager
 
 @if(isLoading)
 {
@@ -19,20 +23,105 @@ else if(product == null)
 else
 {
     <h1>@product.Name</h1>
+    <p><span class="badge bg-secondary">@(product.Category?.Name ?? "Uncategorized")</span></p>
     <p>@product.Description</p>
-    <h3>@product.Price.ToString("N0") MMK</h3>
-    <button class="btn btn-primary"
-            @onclick="AddToCart">
-        Add to Cart
-    </button>
+    @if (product.IsVariantProduct)
+    {
+        <div class="mb-3" style="max-width: 420px;">
+            <label class="form-label">Choose an option</label>
+            <InputSelect class="form-select" @bind-Value="selectedVariantId">
+                <option value="">Select a product option</option>
+                @foreach (var variant in product.Variants.Where(item => item.IsActive))
+                {
+                    <option value="@variant.Id">@variant.Name · @variant.Price.ToString("N0") MMK</option>
+                }
+            </InputSelect>
+        </div>
+    }
+    <h3>@CurrentPrice.ToString("N0") MMK / @product.Unit</h3>
+    @if (product.IsVariantProduct && !selectedVariantId.HasValue)
+    {
+        <p class="text-muted">Choose an option to check its available stock.</p>
+    }
+    else
+    {
+        <p class="@(CurrentAvailableStock > 0 ? "text-success" : "text-danger")">
+            @(CurrentAvailableStock > 0 ? $"{CurrentAvailableStock:0.###} {product.Unit} available" : "Currently out of stock")
+        </p>
+    }
+    <div class="seller-product-card mb-4">
+        <span class="seller-product-icon bi bi-shop" aria-hidden="true"></span>
+        <div><small>Sold by</small>
+            @if (product.StoreId.HasValue)
+            {
+                <a href="@($"/stores/{product.StoreId}")"><strong>@product.SellerDisplayName</strong></a>
+            }
+            else
+            {
+                <strong>@product.SellerDisplayName</strong>
+            }
+            <small>View the seller’s other listings and store details.</small>
+        </div>
+    </div>
+    @if (CurrentAvailableStock > 0 && (!product.IsVariantProduct || selectedVariantId.HasValue))
+    {
+        <button class="btn btn-primary" @onclick="AddToCart">Add to Cart</button>
+    }
     @if (!string.IsNullOrEmpty(cartMessage))
     {
-        <p class="text-success mt-2">@cartMessage</p>
+        <div class="alert @cartAlertClass mt-2" role="alert">@cartMessage</div>
     }
 
     <a href="/browse-products" class="btn btn-secondary">
         Back to Products
     </a>
+
+    <section class="mt-5">
+        <h2>Customer Reviews</h2>
+        @if (reviews.Count > 0)
+        {
+            <p class="text-muted">Average rating: @reviews.Average(review => review.Rating).ToString("0.0") / 5 (@reviews.Count reviews)</p>
+            @foreach (var review in reviews)
+            {
+                <article class="border rounded p-3 mb-2" @key="review.Id">
+                    <div class="d-flex justify-content-between gap-2">
+                        <strong>@review.ReviewerName</strong>
+                        <span class="text-warning">@review.Rating / 5</span>
+                    </div>
+                    <p class="mb-1">@review.Comment</p>
+                    <small class="text-muted">@review.CreatedAt.ToLocalTime().ToString("dd MMM yyyy")</small>
+                </article>
+            }
+        }
+        else
+        {
+            <p>No reviews yet.</p>
+        }
+
+        @if (isAuthenticated)
+        {
+            <h3 class="mt-4">Write or update your review</h3>
+            @if (!string.IsNullOrWhiteSpace(reviewMessage))
+            {
+                <div class="alert @reviewAlertClass" role="alert">@reviewMessage</div>
+            }
+            <EditForm Model="reviewDraft" OnValidSubmit="SubmitReview">
+                <DataAnnotationsValidator />
+                <div class="mb-3">
+                    <label class="form-label">Rating (1 to 5)</label>
+                    <InputNumber class="form-control" @bind-Value="reviewDraft.Rating" min="1" max="5" />
+                    <ValidationMessage For="@(() => reviewDraft.Rating)" class="text-danger" />
+                </div>
+                <div class="mb-3">
+                    <label class="form-label">Review</label>
+                    <InputTextArea class="form-control" rows="4" @bind-Value="reviewDraft.Comment" />
+                    <ValidationMessage For="@(() => reviewDraft.Comment)" class="text-danger" />
+                </div>
+                <button type="submit" class="btn btn-outline-primary">Save Review</button>
+                <p class="form-text">Reviews are available after you place an order for this product.</p>
+            </EditForm>
+        }
+    </section>
 }
 
 @code {
@@ -44,6 +133,21 @@ else
     private bool isLoading = true;
 
     private string? cartMessage;
+    private string cartAlertClass = "alert-success";
+    private List<ProductReview> reviews = new();
+    private ReviewDraft reviewDraft = new();
+    private bool isAuthenticated;
+    private string? currentUserId;
+    private string reviewMessage = "";
+    private string reviewAlertClass = "alert-success";
+    private int? selectedVariantId;
+    private ProductVariant? selectedVariant => product?.Variants.FirstOrDefault(item => item.Id == selectedVariantId && item.IsActive);
+    private decimal CurrentPrice => product == null ? 0 : product.IsVariantProduct
+        ? selectedVariant?.Price ?? product.DisplayPrice
+        : product.Price;
+    private decimal CurrentAvailableStock => product == null ? 0 : product.IsVariantProduct
+        ? selectedVariant?.AvailableStock ?? 0
+        : product.AvailableStock;
 
     protected override async Task OnParametersSetAsync()
     {
@@ -52,20 +156,84 @@ else
         try
         {
             product = await ProductService.GetByIdAsync(Id);
+            selectedVariantId = null;
+            var authState = await AuthenticationStateProvider.GetAuthenticationStateAsync();
+            isAuthenticated = authState.User.Identity?.IsAuthenticated == true;
+            currentUserId = authState.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+            if (product != null)
+            {
+                reviews = await ProductReviewService.GetForProductAsync(Id);
+                var currentReview = reviews.FirstOrDefault(review => review.UserId == currentUserId);
+                if (currentReview != null)
+                {
+                    reviewDraft.Rating = currentReview.Rating;
+                    reviewDraft.Comment = currentReview.Comment;
+                }
+            }
         }
         finally
         {
             isLoading = false;
         }        
     }
-    private void AddToCart()
+    private async Task AddToCart()
     {
-        if(product == null)
+        cartMessage = null;
+        try
         {
-            return;
-        }
-        CartService.AddToCart(product);
+            var authState = await AuthenticationStateProvider.GetAuthenticationStateAsync();
+            if (authState.User.Identity?.IsAuthenticated != true)
+            {
+                NavigationManager.NavigateTo("/login");
+                return;
+            }
 
-        cartMessage = $"{product.Name} added to cart successfully!";
+            if (product == null)
+            {
+                throw new InvalidOperationException("This product is no longer available.");
+            }
+
+            await CartService.AddToCartAsync(product.Id, selectedVariantId);
+            cartAlertClass = "alert-success";
+            cartMessage = $"{product.Name} added to your cart.";
+        }
+        catch (InvalidOperationException ex)
+        {
+            cartAlertClass = "alert-danger";
+            cartMessage = ex.Message;
+        }
+        catch
+        {
+            cartAlertClass = "alert-danger";
+            cartMessage = "We couldn't add this product to your cart. Please try again.";
+        }
+    }
+
+    private async Task SubmitReview()
+    {
+        try
+        {
+            await ProductReviewService.SubmitAsync(Id, reviewDraft.Rating, reviewDraft.Comment);
+            reviews = await ProductReviewService.GetForProductAsync(Id);
+            reviewAlertClass = "alert-success";
+            reviewMessage = "Your review was saved.";
+        }
+        catch (Exception ex)
+        {
+            reviewAlertClass = "alert-danger";
+            reviewMessage = ex is InvalidOperationException or UnauthorizedAccessException
+                ? ex.Message
+                : "We couldn't save your review. Please try again.";
+        }
+    }
+
+    private sealed class ReviewDraft
+    {
+        [System.ComponentModel.DataAnnotations.Range(1, 5)]
+        public int Rating { get; set; } = 5;
+
+        [System.ComponentModel.DataAnnotations.Required]
+        [System.ComponentModel.DataAnnotations.StringLength(1000)]
+        public string Comment { get; set; } = "";
     }
 }

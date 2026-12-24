@@ -2,50 +2,65 @@
 
 @using SimpleMarketplace.Models
 
-<PageTitle>Login</PageTitle>
+<PageTitle>Log in | SimpleMarketplace</PageTitle>
 
-<h1>Login</h1>
-
-<p>Log in to your SimpleMarketplace account.</p>
+<section class="auth-shell">
+    <div class="auth-aside">
+        <span class="eyebrow">WELCOME BACK</span>
+        <h1>Your marketplace,<br />all in one place.</h1>
+        <p>Keep track of your orders, discover trusted sellers, or manage your own shop.</p>
+        <a href="/browse-products" class="auth-aside-link">Explore the marketplace <span aria-hidden="true">→</span></a>
+    </div>
+    <div class="auth-card">
+        <span class="eyebrow">ACCOUNT ACCESS</span>
+        <h2>Log in</h2>
+        <p class="text-muted">Use the email address linked to your account.</p>
 
 @if (!string.IsNullOrEmpty(errorMessage))
 {
-    <div class="alert alert-danger">
+    <div class="alert alert-danger" role="alert">
         @errorMessage
     </div>
 }
 
-<form method="post" action="/account/login">
+<form method="post" action="/account/login" class="auth-form">
 
     <AntiforgeryToken />
+    <input type="hidden" name="ReturnUrl" value="@ReturnUrl" />
 
     <div class="mb-3">
-        <label class="form-label">Email</label>
+        <label class="form-label" for="login-email">Email</label>
 
-        <input name="Email"
+        <input id="login-email" name="Email"
                type="email"
                class="form-control"
                required />
     </div>
 
     <div class="mb-3">
-        <label class="form-label">Password</label>
+        <label class="form-label" for="login-password">Password</label>
 
-        <input name="Password"
+        <input id="login-password" name="Password"
                type="password"
                class="form-control"
                required />
     </div>
 
-    <button type="submit" class="btn btn-primary">
-        Login
+    <button type="submit" class="btn btn-primary w-100">
+        Log in
     </button>
 
 </form>
+        <p class="auth-switch">New here? <a href="/register">Create an account</a></p>
+    </div>
+</section>
 
 @code {
     [SupplyParameterFromQuery]
     public string? Error { get; set; }
+
+    [SupplyParameterFromQuery]
+    public string? ReturnUrl { get; set; }
 
     private string errorMessage = "";
 
@@ -54,6 +69,10 @@
         if (Error == "invalid")
         {
             errorMessage = "Invalid email or password.";
+        }
+        else if (Error == "unconfirmed")
+        {
+            errorMessage = "Confirm your email address before signing in.";
         }
     }
 }

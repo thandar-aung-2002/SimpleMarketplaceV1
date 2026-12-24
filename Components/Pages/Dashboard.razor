@@ -1,0 +1,172 @@
+@page "/dashboard"
+@rendermode InteractiveServer
+@attribute [Microsoft.AspNetCore.Authorization.Authorize]
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.AspNetCore.Components.Authorization
+@using SimpleMarketplace.Models
+@using SimpleMarketplace.Services
+@inject UserManager<ApplicationUser> UserManager
+@inject AuthenticationStateProvider AuthenticationStateProvider
+@inject ProductService ProductService
+@inject OrderService OrderService
+@inject SellerService SellerService
+@inject InventoryService InventoryService
+
+<PageTitle>My Dashboard | SimpleMarketplace</PageTitle>
+
+@if (isLoading)
+{
+    <div class="page-loading">Loading your marketplace...</div>
+}
+else
+{
+    <header class="dashboard-hero">
+        <div>
+            <span class="eyebrow">YOUR MARKETPLACE</span>
+            <h1>Good to see you, @firstName</h1>
+            <p>Shop with confidence and keep your store moving from one place.</p>
+        </div>
+        <div class="dashboard-actions">
+            <a class="btn btn-light" href="/browse-products">Explore products</a>
+            <a class="btn btn-primary" href="/sell-product">+ Add a listing</a>
+        </div>
+    </header>
+
+    <section class="dashboard-stats" aria-label="Marketplace summary">
+        <a class="stat-card" href="/order-history"><span>Purchases</span><strong>@purchaseCount</strong><small>Orders placed</small></a>
+        <a class="stat-card" href="/order-history"><span>Shopping total</span><strong>@purchaseTotal.ToString("N0")</strong><small>MMK across your orders</small></a>
+        <a class="stat-card" href="/my-listings"><span>Live listings</span><strong>@(store?.ActiveListingCount ?? 0)</strong><small>@(store?.AvailableUnits.ToString("0.###") ?? "0") available across listings</small></a>
+        <a class="stat-card" href="/sales-orders"><span>Sales</span><strong>@(store?.OrderLineCount ?? 0)</strong><small>@((store?.SalesTotal ?? 0).ToString("N0")) MMK fulfilled value</small></a>
+    </section>
+
+    @if (alerts.Count > 0)
+    {
+        <section class="dashboard-panel inventory-alert-panel mb-3">
+            <div class="panel-heading"><div><span class="eyebrow">INVENTORY</span><h2>Stock alerts</h2></div><a href="/my-listings">Manage stock</a></div>
+            @foreach (var alert in alerts)
+            {
+                <div class="dashboard-list-row" @key="alert.Id">
+                    <span><strong>@(alert.Type == "OutOfStock" ? "Out of stock" : "Low stock") · @alert.Product?.Name@if (alert.Variant != null) { <span> · @alert.Variant.Name</span> }</strong><small>@alert.AvailableQuantity.ToString("0.###") @alert.Product?.Unit available</small></span>
+                    <button class="btn btn-sm btn-outline-secondary" @onclick="() => DismissAlert(alert.Id)">Dismiss</button>
+                </div>
+            }
+        </section>
+    }
+    @if (store != null)
+    {
+        <section class="dashboard-panel mb-3"><div class="panel-heading"><div><span class="eyebrow">REPORTS</span><h2>Inventory exports</h2></div></div><div class="d-flex flex-wrap gap-2"><a class="btn btn-sm btn-outline-primary" href="/account/inventory/export/current.csv">Current inventory CSV</a><a class="btn btn-sm btn-outline-primary" href="/account/inventory/export/current.xlsx">Current inventory XLSX</a><a class="btn btn-sm btn-outline-secondary" href="/account/inventory/export/movements.csv">Movement history CSV</a><a class="btn btn-sm btn-outline-secondary" href="/account/inventory/export/movements.xlsx">Movement history XLSX</a></div></section>
+    }
+
+    <div class="dashboard-columns">
+        <section class="dashboard-panel">
+            <div class="panel-heading">
+                <div><span class="eyebrow">FOR BUYERS</span><h2>Your recent orders</h2></div>
+                <a href="/order-history">View all</a>
+            </div>
+            @if (recentOrders.Count == 0)
+            {
+                <div class="empty-panel"><span class="bi bi-bag"></span><strong>Your next find is out there.</strong><p>Browse products from local sellers and checkout when you’re ready.</p><a class="btn btn-outline-primary" href="/browse-products">Start shopping</a></div>
+            }
+            else
+            {
+                @foreach (var order in recentOrders)
+                {
+                    <a class="dashboard-list-row" href="@($"/order-confirmation/{order.Id}")">
+                        <span><strong>Order @order.OrderNumber</strong><small>@order.CreatedAt.ToLocalTime().ToString("dd MMM yyyy") · @order.OrderItems.Count item(s)</small></span>
+                        <span class="text-end"><strong>@order.TotalAmount.ToString("N0") MMK</strong><small>@order.Status</small></span>
+                    </a>
+                }
+            }
+        </section>
+
+        <section class="dashboard-panel">
+            <div class="panel-heading">
+                <div><span class="eyebrow">FOR SELLERS</span><h2>Your store</h2></div>
+                @if (store != null)
+                {
+                    <a href="@($"/stores/{store.StoreId}")">Public store ↗</a>
+                }
+                else
+                {
+                    <a href="/my-store">Set up store</a>
+                }
+            </div>
+            @if (store == null || store.ActiveListingCount == 0)
+            {
+                <div class="empty-panel"><span class="bi bi-shop"></span><strong>Open your shop to buyers.</strong><p>Create your store first, then add listings with clear prices and stock.</p><a class="btn btn-primary" href="/my-store">Set up your store</a></div>
+            }
+            else
+            {
+                <div class="seller-summary">
+                    <div class="seller-avatar">@initials</div>
+                    <div><strong>@(profile?.FullName ?? "Your store")</strong><p>@store.ActiveListingCount live listing(s) · @store.AvailableUnits.ToString("0.###") available</p></div>
+                </div>
+                @foreach (var product in sellerProducts.Take(4))
+                {
+                    <div class="dashboard-list-row">
+                        <span><strong>@product.Name</strong><small>@product.AvailableStock.ToString("0.###") @product.Unit available</small></span>
+                        <span class="dashboard-row-actions"><strong>@product.DisplayPrice.ToString("N0") MMK</strong><a href="/my-listings">Manage</a></span>
+                    </div>
+                }
+                <div class="panel-footer-actions"><a class="btn btn-outline-primary" href="/my-listings">Manage listings</a><a class="btn btn-outline-secondary" href="/sales-orders">View sales</a></div>
+            }
+        </section>
+    </div>
+
+    <section class="dashboard-shortcuts">
+        <a href="/cart"><span class="bi bi-cart3"></span><strong>Shopping cart</strong><small>Review items and sellers</small></a>
+        <a href="/profile"><span class="bi bi-person-circle"></span><strong>Account profile</strong><small>Update your contact details</small></a>
+        <a href="/notifications"><span class="bi bi-bell"></span><strong>Notifications</strong><small>Order and seller updates</small></a>
+    </section>
+}
+
+@code {
+    private ApplicationUser? profile;
+    private SellerStoreProfile? store;
+    private List<Product> sellerProducts = new();
+    private List<Order> recentOrders = new();
+    private List<InventoryAlert> alerts = new();
+    private string? userId;
+    private bool isLoading = true;
+    private int purchaseCount;
+    private decimal purchaseTotal;
+    private string firstName => (profile?.FullName ?? "there").Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "there";
+    private string initials => string.Concat((profile?.FullName ?? "Your store").Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(2).Select(part => char.ToUpperInvariant(part[0])));
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            var authState = await AuthenticationStateProvider.GetAuthenticationStateAsync();
+            userId = authState.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+            profile = await UserManager.GetUserAsync(authState.User);
+            var purchases = await OrderService.GetAllAsync();
+            purchaseCount = purchases.Count;
+            purchaseTotal = purchases.Sum(order => order.TotalAmount);
+            recentOrders = purchases.OrderByDescending(order => order.CreatedAt).Take(3).ToList();
+            if (!string.IsNullOrWhiteSpace(userId))
+            {
+                store = await SellerService.GetStoreAsync(userId);
+                sellerProducts = await ProductService.GetSellerProductsAsync();
+                alerts = await InventoryService.GetMyAlertsAsync();
+            }
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private async Task DismissAlert(long alertId)
+    {
+        try
+        {
+            await InventoryService.DismissAlertAsync(alertId);
+            alerts = alerts.Where(alert => alert.Id != alertId).ToList();
+        }
+        catch
+        {
+            alerts = await InventoryService.GetMyAlertsAsync();
+        }
+    }
+}

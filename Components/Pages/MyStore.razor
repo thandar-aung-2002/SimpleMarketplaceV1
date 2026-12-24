@@ -1,0 +1,117 @@
+@page "/my-store"
+@rendermode InteractiveServer
+@attribute [Microsoft.AspNetCore.Authorization.Authorize]
+@using SimpleMarketplace.Models
+@using SimpleMarketplace.Services
+@inject StoreService StoreService
+
+<PageTitle>My Store | SimpleMarketplace</PageTitle>
+
+<header class="marketplace-heading">
+    <div><span class="eyebrow">SELLER SPACE</span><h1>My store</h1><p>Create and manage your seller storefront.</p></div>
+    <a class="btn btn-outline-primary" href="/dashboard">Back to dashboard</a>
+</header>
+
+@if (isLoading)
+{
+    <div class="page-loading">Loading your store...</div>
+}
+else if (store == null)
+{
+    <section class="store-setup-card">
+        <div class="store-setup-icon"><span class="bi bi-shop"></span></div>
+        <span class="eyebrow">START SELLING</span>
+        <h2>Give your shop a home</h2>
+        <p>Your store is the public identity buyers see beside your products. Each account can create one store, and the owner cannot be changed.</p>
+        @if (!string.IsNullOrWhiteSpace(message))
+        {
+            <div class="alert @alertClass" role="alert">@message</div>
+        }
+        <EditForm Model="draft" OnValidSubmit="CreateStoreAsync">
+            <DataAnnotationsValidator />
+            <div class="mb-3"><label class="form-label">Store name</label><InputText class="form-control" @bind-Value="draft.Name" maxlength="100" /><ValidationMessage For="@(() => draft.Name)" class="text-danger" /></div>
+            <div class="mb-3"><label class="form-label">About your store</label><InputTextArea class="form-control" @bind-Value="draft.Description" rows="4" maxlength="1000" /><ValidationMessage For="@(() => draft.Description)" class="text-danger" /></div>
+            <button class="btn btn-primary" type="submit" disabled="@isSaving">@(isSaving ? "Creating..." : "Create my store")</button>
+        </EditForm>
+    </section>
+}
+else
+{
+    @if (!string.IsNullOrWhiteSpace(message))
+    {
+        <div class="alert @alertClass" role="alert">@message</div>
+    }
+    <section class="store-management-card">
+        <div class="store-management-header">
+            <div class="seller-avatar seller-avatar-large">@initials</div>
+            <div class="flex-grow-1"><span class="eyebrow">YOUR STOREFRONT</span><h2>@store.Name</h2><span class="badge @(store.IsSuspended ? "bg-secondary" : "bg-success")">@(store.IsSuspended ? "Suspended" : "Active")</span></div>
+            <a class="btn btn-outline-primary" href="@($"/stores/{store.Id}")">View public store ↗</a>
+        </div>
+        <EditForm Model="draft" OnValidSubmit="SaveStoreAsync" class="store-edit-form">
+            <DataAnnotationsValidator />
+            <div class="mb-3"><label class="form-label">Store name</label><InputText class="form-control" @bind-Value="draft.Name" maxlength="100" /><ValidationMessage For="@(() => draft.Name)" class="text-danger" /></div>
+            <div class="mb-3"><label class="form-label">Store description</label><InputTextArea class="form-control" @bind-Value="draft.Description" rows="4" maxlength="1000" /><ValidationMessage For="@(() => draft.Description)" class="text-danger" /></div>
+            <div class="d-flex flex-wrap gap-2"><button class="btn btn-primary" type="submit" disabled="@isSaving">Save store details</button><a class="btn btn-outline-secondary" href="/my-listings">Manage products</a><a class="btn btn-outline-secondary" href="/sales-orders">Store orders</a>
+                <button class="btn @(store.IsSuspended ? "btn-outline-success" : "btn-outline-danger")" type="button" @onclick="ToggleStoreAsync" disabled="@isSaving">@(store.IsSuspended ? "Reactivate store" : "Suspend store")</button>
+            </div>
+        </EditForm>
+        <p class="store-ownership-note"><span class="bi bi-shield-lock"></span> Store ownership is permanent. Suspension preserves your store, listings, and order history.</p>
+    </section>
+}
+
+@code {
+    private Store? store;
+    private StoreDraft draft = new();
+    private bool isLoading = true;
+    private bool isSaving;
+    private string message = "";
+    private string alertClass = "alert-success";
+    private string initials => string.Concat((store?.Name ?? "Store").Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(2).Select(part => char.ToUpperInvariant(part[0])));
+
+    protected override async Task OnInitializedAsync() => await LoadStoreAsync();
+
+    private async Task LoadStoreAsync()
+    {
+        store = await StoreService.GetMineAsync();
+        draft = new StoreDraft { Name = store?.Name ?? "", Description = store?.Description ?? "" };
+        isLoading = false;
+    }
+
+    private async Task CreateStoreAsync()
+    {
+        await RunStoreActionAsync(async () => { store = await StoreService.CreateAsync(draft.Name, draft.Description); }, "Your store is ready.");
+        await LoadStoreAsync();
+    }
+
+    private async Task SaveStoreAsync()
+    {
+        if (store == null) return;
+        await RunStoreActionAsync(() => StoreService.UpdateAsync(store.Id, draft.Name, draft.Description), "Store details saved.");
+        await LoadStoreAsync();
+    }
+
+    private async Task ToggleStoreAsync()
+    {
+        if (store == null) return;
+        var suspended = !store.IsSuspended;
+        await RunStoreActionAsync(() => StoreService.SetSuspendedAsync(store.Id, suspended), suspended ? "Your store is suspended. Existing orders remain available." : "Your store is active again.");
+        await LoadStoreAsync();
+    }
+
+    private async Task RunStoreActionAsync(Func<Task> action, string successMessage)
+    {
+        isSaving = true;
+        message = "";
+        try { await action(); alertClass = "alert-success"; message = successMessage; }
+        catch (Exception ex) { alertClass = "alert-danger"; message = ex is InvalidOperationException or UnauthorizedAccessException ? ex.Message : "We couldn't save your store. Please try again."; }
+        finally { isSaving = false; }
+    }
+
+    private sealed class StoreDraft
+    {
+        [System.ComponentModel.DataAnnotations.Required, System.ComponentModel.DataAnnotations.StringLength(100, MinimumLength = 2)]
+        public string Name { get; set; } = "";
+        [System.ComponentModel.DataAnnotations.StringLength(1000)]
+        public string Description { get; set; } = "";
+    }
+}

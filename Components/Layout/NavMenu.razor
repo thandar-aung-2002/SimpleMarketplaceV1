@@ -1,6 +1,8 @@
 ﻿@using Microsoft.AspNetCore.Components.Authorization
 @using SimpleMarketplace.Services
 @inject CartService CartService
+@inject NotificationService NotificationService
+@inject NavigationManager NavigationManager
 @implements IDisposable
 
 <div class="top-row ps-3 navbar navbar-dark">
@@ -44,6 +46,22 @@
             </NavLink>
         </div>
 
+        <AuthorizeView>
+            <NotAuthorized>
+                <div class="nav-section-title px-3">YOUR ACCOUNT</div>
+                <div class="nav-item px-3">
+                    <NavLink class="nav-link" href="login">
+                        <span class="bi bi-box-arrow-in-right"></span> Log in
+                    </NavLink>
+                </div>
+                <div class="nav-item px-3">
+                    <NavLink class="nav-link" href="register">
+                        <span class="bi bi-person-plus"></span> Create account
+                    </NavLink>
+                </div>
+            </NotAuthorized>
+        </AuthorizeView>
+
         @* AUTHENTICATED USER NAVIGATION *@
 
         <AuthorizeView>
@@ -52,8 +70,13 @@
 
                 @* BUYING SECTION *@
 
-                <div class="nav-section-title px-3">
-                    BUYING
+                <div class="nav-section-title px-3">YOUR MARKETPLACE</div>
+
+                <div class="nav-item px-3">
+                    <NavLink class="nav-link" href="dashboard">
+                        <span class="bi bi-grid-1x2"></span>
+                        My Dashboard
+                    </NavLink>
                 </div>
 
                 <div class="nav-item px-3">
@@ -90,6 +113,13 @@
                 </div>
 
                 <div class="nav-item px-3">
+                    <NavLink class="nav-link" href="my-store">
+                        <span class="bi bi-shop-window"></span>
+                        My Store
+                    </NavLink>
+                </div>
+
+                <div class="nav-item px-3">
                     <NavLink class="nav-link" href="my-listings">
                         <span class="bi bi-shop"></span>
                         My Listings
@@ -103,8 +133,49 @@
                     </NavLink>
                 </div>
 
+                <div class="nav-item px-3">
+                    <NavLink class="nav-link" href="profile">
+                        <span class="bi bi-person-circle"></span>
+                        My Profile
+                    </NavLink>
+                </div>
+
+                <div class="nav-item px-3">
+                    <NavLink class="nav-link" href="notifications">
+                        <span class="bi bi-bell"></span>
+                        Notifications
+                        @if (unreadNotificationCount > 0)
+                        {
+                            <span class="badge bg-danger ms-2">@unreadNotificationCount</span>
+                        }
+                    </NavLink>
+                </div>
+
+                <div class="nav-item px-3">
+                    <form method="post" action="/account/logout" class="w-100">
+                        <AntiforgeryToken />
+                        <input type="hidden" name="ReturnUrl" value="/" />
+                        <button type="submit" class="nav-link nav-signout">
+                            <span class="bi bi-box-arrow-right"></span>
+                            Log out
+                        </button>
+                    </form>
+                </div>
+
             </Authorized>
 
+        </AuthorizeView>
+
+        <AuthorizeView Roles="Admin">
+            <Authorized>
+                <div class="nav-section-title px-3">ADMINISTRATION</div>
+                <div class="nav-item px-3">
+                    <NavLink class="nav-link" href="admin-dashboard">
+                        <span class="bi bi-speedometer2"></span>
+                        Admin Dashboard
+                    </NavLink>
+                </div>
+            </Authorized>
         </AuthorizeView>
 
     </nav>
@@ -112,28 +183,63 @@
 
 @code {
     private int cartCount;
+    private int unreadNotificationCount;
 
-    protected override void OnInitialized()
+    protected override async Task OnInitializedAsync()
     {
-        UpdateCartCount();
+        await UpdateCartCountAsync();
 
         CartService.OnCartChanged += HandleCartChanged;
+        NotificationService.OnChanged += HandleNotificationsChanged;
+        NavigationManager.LocationChanged += HandleLocationChanged;
+        await UpdateUnreadNotificationCountAsync();
     }
 
-    private void UpdateCartCount()
+    private async Task UpdateUnreadNotificationCountAsync()
     {
-        cartCount = CartService.GetItems()
-            .Sum(item => item.Quantity);
+        try { unreadNotificationCount = await NotificationService.GetUnreadCountAsync(); }
+        catch { unreadNotificationCount = 0; }
+    }
+
+    private void HandleNotificationsChanged() => _ = InvokeAsync(async () =>
+    {
+        await UpdateUnreadNotificationCountAsync();
+        StateHasChanged();
+    });
+
+    private void HandleLocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs args) =>
+        HandleNotificationsChanged();
+
+    private async Task UpdateCartCountAsync()
+    {
+        try
+        {
+            cartCount = (await CartService.GetItemsAsync())
+                .Sum(item => item.Quantity);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            cartCount = 0;
+        }
+        catch
+        {
+            cartCount = 0;
+        }
     }
 
     private void HandleCartChanged()
     {
-        UpdateCartCount();
-        InvokeAsync(StateHasChanged);
+        _ = InvokeAsync(async () =>
+        {
+            await UpdateCartCountAsync();
+            StateHasChanged();
+        });
     }
 
     public void Dispose()
     {
         CartService.OnCartChanged -= HandleCartChanged;
+        NotificationService.OnChanged -= HandleNotificationsChanged;
+        NavigationManager.LocationChanged -= HandleLocationChanged;
     }
 }

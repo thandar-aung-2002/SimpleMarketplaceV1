@@ -3,12 +3,21 @@
 @using SimpleMarketplace.Models
 @using SimpleMarketplace.Services
 @inject OrderService OrderService
+@inject CancellationRequestService CancellationRequestService
 @inject IJSRuntime JS
 
 <PageTitle>Order Confirmation</PageTitle>
 @if (isLoading)
 {
     <p>Loading order information...</p>
+}
+else if (!string.IsNullOrWhiteSpace(errorMessage))
+{
+    <div class="alert alert-danger mt-4" role="alert">
+        @errorMessage
+    </div>
+    <a href="/order-history" class="btn btn-outline-primary">View Order History</a>
+    <a href="/browse-products" class="btn btn-secondary ms-2">Back to Products</a>
 }
 else if(order == null)
 {
@@ -32,6 +41,7 @@ else
         <thead>
             <tr>
                 <th>Product</th>
+                <th>Seller</th>
                 <th>Unit Price</th>
                 <th>Quantity</th>
                 <th>Subtotal</th>
@@ -41,7 +51,17 @@ else
             @foreach(var item in order.OrderItems)
             {
                 <tr>
-                    <td>@item.ProductName</td>
+                    <td>@item.ProductName@if (!string.IsNullOrWhiteSpace(item.VariantName)) { <span class="text-muted"> · @item.VariantName</span> }</td>
+                    <td>
+                        @if (item.StoreId.HasValue)
+                        {
+                            <a href="@($"/stores/{item.StoreId}")">@item.SellerDisplayName</a>
+                        }
+                        else
+                        {
+                            @item.SellerDisplayName
+                        }
+                    </td>
                     <td>@item.UnitPrice.ToString("N0") MMK</td>
                     <td>@item.Quantity</td>
                     <td>@item.Subtotal.ToString("N0") MMK</td>
@@ -49,6 +69,55 @@ else
             }
         </tbody>
     </table>
+
+    @if (order.StoreOrders.Count > 0)
+    {
+        <section class="mb-4">
+            <h4>Store fulfillment</h4>
+            @if (!string.IsNullOrWhiteSpace(storeOrderMessage))
+            {
+                <div class="alert @storeOrderAlertClass" role="alert">@storeOrderMessage</div>
+            }
+            <div class="table-responsive">
+                <table class="table align-middle">
+                    <thead><tr><th>Store</th><th>Items</th><th>Status</th><th>Action</th></tr></thead>
+                    <tbody>
+                        @foreach (var storeOrder in order.StoreOrders)
+                        {
+                            <tr @key="storeOrder.Id">
+                                <td><a href="@($"/stores/{storeOrder.StoreId}")">@storeOrder.Store?.Name</a></td>
+                                <td>@storeOrder.Items.Sum(item => item.Quantity)</td>
+                                <td><span class="badge @GetStatusBadgeClass(storeOrder.Status)">@storeOrder.Status</span></td>
+                                <td>
+                                    @if (storeOrder.Status == "Shipped")
+                                    {
+                                        <button class="btn btn-sm btn-success" @onclick="() => ConfirmDelivery(storeOrder.Id)">Confirm delivery</button>
+                                    }
+                                    else if ((storeOrder.Status is "Pending" or "Processing") && GetCancellationRequest(storeOrder.Id) == null)
+                                    {
+                                        <button class="btn btn-sm btn-outline-danger" @onclick="() => RequestBuyerCancellation(storeOrder.Id)">Request cancellation</button>
+                                    }
+                                    @if (GetCancellationRequest(storeOrder.Id) is { } cancellationRequest)
+                                    {
+                                        <div class="small mt-1"><span class="badge bg-info text-dark">Cancellation: @cancellationRequest.Status</span><div>@cancellationRequest.Reason</div></div>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            <div class="border rounded p-3 mt-3">
+                <label class="form-label" for="buyerCancelReason">Reason for cancellation request</label>
+                <InputTextArea id="buyerCancelReason" class="form-control mb-2" @bind-Value="cancellationReason" maxlength="1000" />
+                @if (order.StoreOrders.Any(storeOrder => (storeOrder.Status is "Pending" or "Processing") && GetCancellationRequest(storeOrder.Id) == null))
+                {
+                    <span>Submit one request per StoreOrder. Each store decides independently.</span>
+                }
+                <span class="text-muted ms-2">A pending request leaves this StoreOrder and its reservation unchanged. The seller decides independently for this store.</span>
+            </div>
+        </section>
+    }
 
     <h4>Order Summary</h4>
 
@@ -77,24 +146,6 @@ else
                 </div>
 
                 <div class="col-md-6 mb-3">
-                    <strong>Payment Status</strong>
-                    <p class="mb-0">
-                        <span class="badge @GetPaymentBadgeClass(order.PaymentStatus)">
-                            @order.PaymentStatus
-                        </span>
-                    </p>
-                </div>
-                @if (order.PaymentStatus == "Unpaid")
-                {
-                    <div class="col-12">
-                        <div class="alert alert-info">
-                            Payment has not been processed yet.
-                            Please wait for payment instructions.
-                        </div>
-                    </div>
-                }
-
-                <div class="col-md-6 mb-3">
                     <strong>Total Items</strong>
                     <p class="mb-0">
                         @order.OrderItems.Sum(item => item.Quantity)
@@ -108,24 +159,6 @@ else
                     </h3>
                 </div>
             </div>
-        </div>
-    </div>
-
-    <h4>Payment Information</h4>
-
-    <div class="card mb-4">
-        <div class="card-body">
-            <p>
-                <strong>Payment Status:</strong>
-                <span class="badge @GetPaymentBadgeClass(order.PaymentStatus)">
-                    @order.PaymentStatus
-                </span>
-            </p>
-
-            <p class="mb-0 text-muted">
-                Payment processing is not available yet.
-                Your order has been recorded, but payment has not been completed.
-            </p>
         </div>
     </div>
 
@@ -221,15 +254,34 @@ else
     private Order? order;
 
     private bool isLoading = true;
+    private string errorMessage = "";
+    private string storeOrderMessage = "";
+    private string storeOrderAlertClass = "alert-success";
+    private string cancellationReason = "";
+    private List<CancellationRequest> cancellationRequests = new();
 
     protected override async Task OnParametersSetAsync()
     {
         isLoading = true;
         copyMessage = "";
-
-        order = await OrderService.GetByIdAsync(OrderId);
-
-        isLoading = false;
+        errorMessage = "";
+        try
+        {
+            order = await OrderService.GetByIdAsync(OrderId);
+            cancellationRequests = order == null ? new() : await CancellationRequestService.GetForBuyerOrderAsync(order.Id);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            errorMessage = "Please log in to view this order.";
+        }
+        catch
+        {
+            errorMessage = "We couldn't load this order right now. Please try again or check your order history.";
+        }
+        finally
+        {
+            isLoading = false;
+        }
     }
 
     private string GetStatusBadgeClass(string status)
@@ -248,6 +300,44 @@ else
 
     private string copyMessage = "";
 
+    private async Task ConfirmDelivery(int storeOrderId)
+    {
+        try
+        {
+            await OrderService.ConfirmStoreOrderDeliveredAsync(storeOrderId);
+            order = await OrderService.GetByIdAsync(OrderId);
+            storeOrderAlertClass = "alert-success";
+            storeOrderMessage = "Delivery confirmed for this store order.";
+        }
+        catch (Exception ex)
+        {
+            storeOrderAlertClass = "alert-danger";
+            storeOrderMessage = ex is InvalidOperationException or UnauthorizedAccessException
+                ? ex.Message
+                : "We couldn't confirm this delivery. Please try again.";
+        }
+    }
+
+    private CancellationRequest? GetCancellationRequest(int storeOrderId) =>
+        cancellationRequests.FirstOrDefault(request => request.StoreOrderId == storeOrderId);
+
+    private async Task RequestBuyerCancellation(int storeOrderId)
+    {
+        try
+        {
+            await CancellationRequestService.RequestBuyerCancellationAsync(storeOrderId, cancellationReason);
+            cancellationRequests = await CancellationRequestService.GetForBuyerOrderAsync(OrderId);
+            storeOrderAlertClass = "alert-info";
+            storeOrderMessage = "Cancellation request sent to this store. The StoreOrder and reservation remain unchanged until the seller decides.";
+            cancellationReason = "";
+        }
+        catch (Exception ex)
+        {
+            storeOrderAlertClass = "alert-danger";
+            storeOrderMessage = ex is InvalidOperationException or UnauthorizedAccessException ? ex.Message : "We couldn't save the request.";
+        }
+    }
+
     private async Task CopyOrderNumber()
     {
         await JS.InvokeVoidAsync(
@@ -257,16 +347,4 @@ else
         copyMessage = "Order number copied!";
     }
 
-    private string GetPaymentBadgeClass(string status)
-    {
-        return status switch
-        {
-            "Unpaid" => "bg-secondary",
-            "Pending Verification" => "bg-warning text-dark",
-            "Paid" => "bg-success",
-            "Failed" => "bg-danger",
-            "Refunded" => "bg-info text-dark",
-            _ => "bg-secondary"
-        };
-    }
 }

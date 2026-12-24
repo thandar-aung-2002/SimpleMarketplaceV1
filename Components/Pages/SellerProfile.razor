@@ -1,0 +1,84 @@
+@page "/stores/{StoreId:int}"
+@rendermode InteractiveServer
+@using SimpleMarketplace.Models
+@using SimpleMarketplace.Services
+@inject SellerService SellerService
+
+<PageTitle>@(store?.DisplayName ?? "Seller") | SimpleMarketplace</PageTitle>
+
+@if (isLoading)
+{
+    <div class="page-loading">Loading seller profile...</div>
+}
+else if (store == null)
+{
+    <section class="empty-panel seller-not-found"><span class="bi bi-shop"></span><h1>Seller not found</h1><p>This seller profile may no longer be available.</p><a class="btn btn-primary" href="/browse-products">Back to products</a></section>
+}
+else
+{
+    <section class="seller-profile-hero">
+        <div class="seller-avatar seller-avatar-large">@initials</div>
+        <div class="seller-profile-copy">
+            <span class="eyebrow">INDEPENDENT STORE</span>
+            <h1>@store.DisplayName</h1>
+            <p>@(string.IsNullOrWhiteSpace(store.Description) ? "Shop products listed by this seller. Stock and fulfillment are managed directly by the store." : store.Description)</p>
+            <div class="seller-profile-pills"><span><strong>@store.ActiveListingCount</strong> listings</span><span><strong>@store.AvailableUnits.ToString("0.###")</strong> units available</span><span><strong>@store.UnitsSold.ToString("0.###")</strong> units sold</span></div>
+        </div>
+                    <a class="btn btn-light" href="/browse-products">Continue browsing</a>
+    </section>
+
+    @if (store.IsSuspended)
+    {
+        <div class="alert alert-warning">This store is suspended and cannot accept purchases.</div>
+    }
+
+    <div class="panel-heading seller-products-heading"><div><span class="eyebrow">THE STORE</span><h2>Products from @store.DisplayName</h2></div></div>
+    @if (availableProducts.Count == 0)
+    {
+        <div class="empty-panel"><strong>This seller has no available products right now.</strong><p>Check back soon or explore other shops.</p></div>
+    }
+    else
+    {
+        <div class="row row-cols-1 row-cols-sm-2 row-cols-lg-3 g-4">
+            @foreach (var product in availableProducts)
+            {
+                <div class="col" @key="product.Id">
+                    <article class="card h-100 product-card">
+                        @if (!string.IsNullOrWhiteSpace(product.ImageUrl))
+                        {
+                            <img src="@product.ImageUrl" class="card-img-top" alt="@product.Name" />
+                        }
+                        else
+                        {
+                            <div class="product-image-placeholder"><span class="bi bi-box-seam"></span></div>
+                        }
+                        <div class="card-body d-flex flex-column">
+                            <span class="badge bg-light text-dark align-self-start">@(product.Category?.Name ?? "Uncategorized")</span>
+                            <h3 class="h5 mt-2"><a href="@($"/products/{product.Id}")">@product.Name</a></h3>
+                            <p class="text-muted">@product.Description</p>
+                            <p class="text-success small">@product.AvailableStock.ToString("0.###") @product.Unit available</p>
+                            <div class="mt-auto d-flex align-items-center justify-content-between gap-2"><strong>@product.Price.ToString("N0") MMK</strong><a class="btn btn-outline-primary btn-sm" href="@($"/products/{product.Id}")">View product</a></div>
+                        </div>
+                    </article>
+                </div>
+            }
+        </div>
+    }
+}
+
+@code {
+    [Parameter] public int StoreId { get; set; }
+    private SellerStoreProfile? store;
+    private bool isLoading = true;
+    private List<Product> availableProducts => store is { IsSuspended: false }
+        ? store.Products.Where(product => product.AvailableStock > 0).ToList()
+        : new();
+    private string initials => string.Concat((store?.DisplayName ?? "S").Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(2).Select(part => char.ToUpperInvariant(part[0])));
+
+    protected override async Task OnParametersSetAsync()
+    {
+        isLoading = true;
+        store = await SellerService.GetStoreByIdAsync(StoreId);
+        isLoading = false;
+    }
+}

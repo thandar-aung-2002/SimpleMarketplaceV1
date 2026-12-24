@@ -3,131 +3,187 @@
 @rendermode InteractiveServer
 @using SimpleMarketplace.Models
 @using SimpleMarketplace.Services
+@using Microsoft.AspNetCore.Components.Authorization
 @inject ProductService ProductService
 @inject CartService CartService
+@inject AuthenticationStateProvider AuthenticationStateProvider
+@inject NavigationManager NavigationManager
 
 <PageTitle>Products | SimpleMarketplace</PageTitle>
 
-<h1>Products</h1>
+<div class="marketplace-heading">
+    <div>
+        <span class="eyebrow">THE MARKETPLACE</span>
+        <h1>Find your next favorite</h1>
+        <p>Shop in-stock products from independent local sellers.</p>
+    </div>
+    <a class="btn btn-outline-primary" href="/dashboard">My marketplace</a>
+</div>
 
-<p>Discover products from our marketplace.</p>
+<div class="card card-body mb-4">
+    <div class="row g-3 align-items-end">
+        <div class="col-md-4">
+            <label class="form-label">Search products</label>
+            <input class="form-control" @bind="searchText" placeholder="Name or description" />
+        </div>
+        <div class="col-md-3">
+            <label class="form-label">Category</label>
+            <select class="form-select" @bind="selectedCategoryId">
+                <option value="">All categories</option>
+                @foreach (var category in categories)
+                {
+                    <option value="@category.Id">@category.Name</option>
+                }
+            </select>
+        </div>
+        <div class="col-md-2">
+            <label class="form-label">Minimum price</label>
+            <input type="number" class="form-control" @bind="minimumPrice" min="0" />
+        </div>
+        <div class="col-md-2">
+            <label class="form-label">Maximum price</label>
+            <input type="number" class="form-control" @bind="maximumPrice" min="0" />
+        </div>
+        <div class="col-md-1 d-grid">
+            <button class="btn btn-primary" @onclick="LoadProductsAsync">Filter</button>
+        </div>
+    </div>
+    @if (!string.IsNullOrWhiteSpace(filterMessage))
+    {
+        <div class="text-danger mt-2">@filterMessage</div>
+    }
+</div>
 
-<table class="table">
-    <thead>
-        <tr>
-            <th>Product ID</th>
-            <th>Product Name</th>
-            <th>Description</th>
-            <th>Price</th>
-            <th>Action</th>
-        </tr>
-    </thead>
-    <tbody>
-        @if(products.Count == 0)
+@if (!string.IsNullOrWhiteSpace(cartMessage))
+{
+    <div class="alert @cartAlertClass" role="alert">@cartMessage</div>
+}
+
+@if (products.Count == 0)
+{
+    <p>No products available.</p>
+}
+else
+{
+    <div class="row row-cols-1 row-cols-sm-2 row-cols-lg-3 g-4">
+        @foreach (var product in products)
         {
-            <tr>
-                <td colspan="5">No products available.</td>
-            </tr>
+            <div class="col" @key="product.Id">
+                <div class="card h-100 shadow-sm">
+                    @if (!string.IsNullOrWhiteSpace(product.ImageUrl))
+                    {
+                        <img src="@product.ImageUrl" class="card-img-top" alt="@product.Name"
+                             style="height: 220px; object-fit: cover;" />
+                    }
+                    else
+                    {
+                        <div class="bg-light d-flex align-items-center justify-content-center text-muted"
+                             style="height: 220px;">No image</div>
+                    }
+                    <div class="card-body d-flex flex-column">
+                        <h5 class="card-title">
+                            <a href="@($"/products/{product.Id}")" class="text-decoration-none">@product.Name</a>
+                        </h5>
+                            <span class="badge bg-light text-dark align-self-start mb-2">
+                            @(product.Category?.Name ?? "Uncategorized")
+                        </span>
+                        <p class="card-text">@product.Description</p>
+                        <p class="seller-byline">
+                            Sold by
+                            @if (product.StoreId.HasValue)
+                            {
+                                <a href="@($"/stores/{product.StoreId}")">@product.SellerDisplayName</a>
+                            }
+                            else
+                            {
+                                <strong>@product.SellerDisplayName</strong>
+                            }
+                        </p>
+                        <p class="text-success small">@product.AvailableStock.ToString("0.###") @product.Unit available</p>
+                        <p class="fw-bold mt-auto">@(product.IsVariantProduct ? "From " : "")@product.DisplayPrice.ToString("N0") MMK / @product.Unit</p>
+                        @if (product.IsVariantProduct)
+                        {
+                            <a class="btn btn-outline-primary" href="@($"/products/{product.Id}")">Choose option</a>
+                        }
+                        else
+                        {
+                            <button class="btn btn-warning" @onclick="() => AddToCart(product)">Add to cart</button>
+                        }
+                    </div>
+                </div>
+            </div>
         }
-        else
-        {
-            @foreach (var product in products)
-            {
-                <tr>
-                    <td>@product.Id</td>
-                    <td>
-                        <a href="@($"/products/{product.Id}")">
-                            @product.Name
-                        </a>                            
-                    </td>
-                    <td>@product.Description</td>
-                    <td>@product.Price.ToString("N0") MMK</td>
-                    <td>
-                        <button class="btn btn-warning btn-sm"
-                            @onclick="() => AddToCart(product)">
-                            Add To Cart
-                        </button>
-                    </td>
-                </tr>
-            }
-        }
-        
-    </tbody>
-</table>
+    </div>
+}
 
 @code {
     private List<Product> products = new();
+    private List<Category> categories = new();
+    private string searchText = "";
+    private int? selectedCategoryId;
+    private decimal? minimumPrice;
+    private decimal? maximumPrice;
+    private string filterMessage = "";
 
-    private Product newProduct = new();
-
-    private Product? editingProduct;
-
-    private List<Product> deletedProducts = new();
+    private string cartMessage = "";
+    private string cartAlertClass = "alert-success";
 
     protected override async Task OnInitializedAsync()
     {
-        products = await ProductService.GetAllAsync();
-
-        deletedProducts = await ProductService.GetDeletedAsync();
+        categories = await ProductService.GetCategoriesAsync();
+        await LoadProductsAsync();
     }
 
-    private void AddToCart(Product product)
+    private async Task LoadProductsAsync()
     {
-        if(product == null)
+        filterMessage = "";
+        if (minimumPrice < 0 || maximumPrice < 0 ||
+            (minimumPrice.HasValue && maximumPrice.HasValue && minimumPrice > maximumPrice))
         {
-            return;
-        }
-        CartService.AddToCart(product);
-    }
-
-    private async Task CreateProduct()
-    {
-        await ProductService.CreateAsync(newProduct);
-
-        products = await ProductService.GetAllAsync();
-
-        newProduct = new Product();
-    }
-
-    private async Task EditProduct(int id)
-    {
-        editingProduct = await ProductService.GetByIdAsync(id);
-    }
-
-    private void CancelEdit()
-    {
-        editingProduct = null;
-    }
-
-    private async Task UpdateProduct()
-    {
-        if(editingProduct == null)
-        {
+            filterMessage = "Enter a valid price range.";
             return;
         }
 
-        await ProductService.UpdateAsync(editingProduct);
-
-        products = await ProductService.GetAllAsync();
-
-        editingProduct = null;
+        try
+        {
+            products = await ProductService.SearchAsync(
+                searchText,
+                selectedCategoryId,
+                minimumPrice,
+                maximumPrice);
+        }
+        catch
+        {
+            filterMessage = "We couldn't load products. Please try again.";
+        }
     }
 
-    private async Task DeleteProduct(int id)
+    private async Task AddToCart(Product product)
     {
-        await ProductService.DeleteAsync(id);
+        cartMessage = "";
+        try
+        {
+            var authState = await AuthenticationStateProvider.GetAuthenticationStateAsync();
+            if (authState.User.Identity?.IsAuthenticated != true)
+            {
+                NavigationManager.NavigateTo("/login");
+                return;
+            }
 
-        products = await ProductService.GetAllAsync();
-
-        deletedProducts = await ProductService.GetDeletedAsync();
+            await CartService.AddToCartAsync(product.Id);
+            cartAlertClass = "alert-success";
+            cartMessage = $"{product.Name} added to your cart.";
+        }
+        catch (InvalidOperationException ex)
+        {
+            cartAlertClass = "alert-danger";
+            cartMessage = ex.Message;
+        }
+        catch
+        {
+            cartAlertClass = "alert-danger";
+            cartMessage = "We couldn't add this product to your cart. Please try again.";
+        }
     }
 
-    private async Task RestoreProduct(int id)
-    {
-        await ProductService.RestoreAsync(id);
-
-        products = await ProductService.GetAllAsync();
-
-        deletedProducts = await ProductService.GetDeletedAsync();
-    }
 }

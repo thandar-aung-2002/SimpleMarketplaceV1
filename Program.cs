@@ -14,6 +14,15 @@ builder.Services.AddRazorComponents()
 
 // Add Product service
 builder.Services.AddScoped<ProductService>();
+builder.Services.AddScoped<AdminService>();
+builder.Services.AddScoped<ProductImageService>();
+builder.Services.AddScoped<ProductReviewService>();
+builder.Services.AddScoped<SellerService>();
+builder.Services.AddScoped<StoreService>();
+builder.Services.AddScoped<InventoryService>();
+builder.Services.AddScoped<CancellationRequestService>();
+builder.Services.AddScoped<ConfirmationEmailSender>();
+builder.Services.AddScoped<NotificationService>();
 
 // Add Cart Service
 builder.Services.AddScoped<CartService>();
@@ -30,12 +39,14 @@ builder.Services
     .AddIdentityCore<ApplicationUser>(options =>
     {
         options.User.RequireUniqueEmail = true;
+        options.SignIn.RequireConfirmedEmail = true;
         options.Password.RequiredLength = 8;
         options.Password.RequireDigit = true;
         options.Password.RequireLowercase = true;
         options.Password.RequireUppercase = true;
         options.Password.RequireNonAlphanumeric = true;
     })
+    .AddRoles<IdentityRole>()
     .AddEntityFrameworkStores<MarketplaceDbContext>()
     .AddSignInManager()
     .AddDefaultTokenProviders();
@@ -57,6 +68,60 @@ builder.Services.ConfigureApplicationCookie(options =>
 
 var app = builder.Build();
 
+await using (var scope = app.Services.CreateAsyncScope())
+{
+    var dbContextFactory = scope.ServiceProvider
+        .GetRequiredService<IDbContextFactory<MarketplaceDbContext>>();
+    await using var dbContext = await dbContextFactory.CreateDbContextAsync();
+    await dbContext.Database.MigrateAsync();
+}
+
+var adminEmail = app.Configuration["AdminSeed:Email"];
+var adminPassword = app.Configuration["AdminSeed:Password"];
+if (!string.IsNullOrWhiteSpace(adminEmail) && !string.IsNullOrWhiteSpace(adminPassword))
+{
+    await using var scope = app.Services.CreateAsyncScope();
+    var roleManager = scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole>>();
+    var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+    const string adminRole = "Admin";
+
+    if (!await roleManager.RoleExistsAsync(adminRole))
+    {
+        var roleResult = await roleManager.CreateAsync(new IdentityRole(adminRole));
+        if (!roleResult.Succeeded)
+        {
+            throw new InvalidOperationException("Unable to create the administrator role.");
+        }
+    }
+
+    var adminUser = await userManager.FindByEmailAsync(adminEmail);
+    if (adminUser == null)
+    {
+        adminUser = new ApplicationUser
+        {
+            UserName = adminEmail,
+            Email = adminEmail,
+            FullName = "Marketplace Administrator",
+            EmailConfirmed = true
+        };
+        var userResult = await userManager.CreateAsync(adminUser, adminPassword);
+        if (!userResult.Succeeded)
+        {
+            throw new InvalidOperationException(
+                $"Unable to create the configured administrator account: {string.Join(" ", userResult.Errors.Select(error => error.Description))}");
+        }
+    }
+
+    if (!await userManager.IsInRoleAsync(adminUser, adminRole))
+    {
+        var roleResult = await userManager.AddToRoleAsync(adminUser, adminRole);
+        if (!roleResult.Succeeded)
+        {
+            throw new InvalidOperationException("Unable to assign the administrator role.");
+        }
+    }
+}
+
 app.MapPost("/account/login", async (
     HttpContext context,
     SignInManager<ApplicationUser> signInManager,
@@ -77,10 +142,17 @@ app.MapPost("/account/login", async (
 
     if (result.Succeeded)
     {
-        return Results.LocalRedirect("/");
+        var returnUrl = form["ReturnUrl"].ToString();
+        return Results.LocalRedirect(IsSafeReturnPath(returnUrl) ? returnUrl : "/dashboard");
     }
 
-    return Results.LocalRedirect("/login?Error=invalid");
+    var attemptedReturnUrl = form["ReturnUrl"].ToString();
+    var query = IsSafeReturnPath(attemptedReturnUrl)
+        ? $"&ReturnUrl={Uri.EscapeDataString(attemptedReturnUrl)}"
+        : "";
+    return Results.LocalRedirect(result.IsNotAllowed
+        ? "/login?Error=unconfirmed"
+        : $"/login?Error=invalid{query}");
 
 });
 app.MapPost("/account/logout", async (
@@ -90,10 +162,55 @@ app.MapPost("/account/logout", async (
 {
     await antiforgery.ValidateRequestAsync(context);
 
+    var form = await context.Request.ReadFormAsync();
     await signInManager.SignOutAsync();
 
-    return Results.LocalRedirect("/");
+    var returnUrl = form["ReturnUrl"].ToString();
+    return Results.LocalRedirect(IsSafeReturnPath(returnUrl) ? returnUrl : "/");
 });
+
+app.MapGet("/account/inventory/export/{kind}.{format}", async (
+    string kind,
+    string format,
+    InventoryService inventoryService) =>
+{
+    var xlsx = string.Equals(format, "xlsx", StringComparison.OrdinalIgnoreCase);
+    if (!xlsx && !string.Equals(format, "csv", StringComparison.OrdinalIgnoreCase))
+        return Results.NotFound();
+    var content = string.Equals(kind, "movements", StringComparison.OrdinalIgnoreCase)
+        ? await inventoryService.ExportMovementsAsync(false, xlsx)
+        : string.Equals(kind, "current", StringComparison.OrdinalIgnoreCase)
+            ? await inventoryService.ExportInventoryAsync(false, xlsx)
+            : null;
+    return content == null ? Results.NotFound() : Results.File(content,
+        xlsx ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" : "text/csv; charset=utf-8",
+        $"inventory-{kind}.{format}");
+}).RequireAuthorization();
+
+app.MapGet("/admin/inventory/export/{kind}.{format}", async (
+    string kind,
+    string format,
+    InventoryService inventoryService) =>
+{
+    var xlsx = string.Equals(format, "xlsx", StringComparison.OrdinalIgnoreCase);
+    if (!xlsx && !string.Equals(format, "csv", StringComparison.OrdinalIgnoreCase))
+        return Results.NotFound();
+    var content = string.Equals(kind, "movements", StringComparison.OrdinalIgnoreCase)
+        ? await inventoryService.ExportMovementsAsync(true, xlsx)
+        : string.Equals(kind, "current", StringComparison.OrdinalIgnoreCase)
+            ? await inventoryService.ExportInventoryAsync(true, xlsx)
+            : null;
+    return content == null ? Results.NotFound() : Results.File(content,
+        xlsx ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" : "text/csv; charset=utf-8",
+        $"inventory-{kind}.{format}");
+}).RequireAuthorization(policy => policy.RequireRole("Admin"));
+
+static bool IsSafeReturnPath(string? value) =>
+    !string.IsNullOrWhiteSpace(value) &&
+    Uri.IsWellFormedUriString(value, UriKind.Relative) &&
+    value.StartsWith("/", StringComparison.Ordinal) &&
+    !value.StartsWith("//", StringComparison.Ordinal) &&
+    !value.StartsWith("/\\", StringComparison.Ordinal);
 
 // Configure the HTTP request pipeline.
 if (!app.Environment.IsDevelopment())
@@ -103,7 +220,7 @@ if (!app.Environment.IsDevelopment())
     app.UseHsts();
 }
 app.UseStatusCodePagesWithReExecute(
-    "/not-found", 
+    "/not-found",
     createScopeForStatusCodePages: true);
 
 app.UseHttpsRedirection();

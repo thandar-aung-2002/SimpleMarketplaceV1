@@ -1,0 +1,278 @@
+@page "/admin-dashboard"
+@attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Admin")]
+@using SimpleMarketplace.Models
+@using SimpleMarketplace.Services
+@inject AdminService AdminService
+@inject InventoryService InventoryService
+@inject CancellationRequestService CancellationRequestService
+
+<PageTitle>Admin Dashboard | SimpleMarketplace</PageTitle>
+
+<h1>Admin Dashboard</h1>
+<p>Manage accounts, listings, and marketplace categories.</p>
+
+@if (!string.IsNullOrWhiteSpace(statusMessage))
+{
+    <div class="alert @statusClass" role="alert">@statusMessage</div>
+}
+
+@if (isLoading)
+{
+    <p>Loading marketplace data...</p>
+}
+else
+{
+    <section class="mb-5">
+        <h2>Marketplace inventory</h2>
+        <p class="text-muted">Read-only inventory monitoring across all stores. Stock changes remain under seller control.</p>
+        <div class="d-flex gap-2 mb-3"><a class="btn btn-sm btn-outline-primary" href="/admin/inventory/export/current.csv">Current inventory CSV</a><a class="btn btn-sm btn-outline-primary" href="/admin/inventory/export/current.xlsx">Current inventory XLSX</a><a class="btn btn-sm btn-outline-secondary" href="/admin/inventory/export/movements.csv">Movement history CSV</a><a class="btn btn-sm btn-outline-secondary" href="/admin/inventory/export/movements.xlsx">Movement history XLSX</a></div>
+        <div class="table-responsive"><table class="table table-sm"><thead><tr><th>Store</th><th>Product / variant</th><th>On hand</th><th>Reserved</th><th>Available</th></tr></thead><tbody>
+            @foreach (var product in inventoryProducts)
+            {
+                if (product.IsVariantProduct)
+                {
+                    @foreach (var variant in product.Variants)
+                    {
+                        <tr><td>@product.Store?.Name</td><td>@product.Name · @variant.Name</td><td>@variant.StockQuantity.ToString("0.###") @product.Unit</td><td>@variant.ReservedStock.ToString("0.###") @product.Unit</td><td>@variant.AvailableStock.ToString("0.###") @product.Unit</td></tr>
+                    }
+                }
+                else
+                {
+                    <tr><td>@product.Store?.Name</td><td>@product.Name</td><td>@product.StockQuantity.ToString("0.###") @product.Unit</td><td>@product.ReservedStock.ToString("0.###") @product.Unit</td><td>@product.AvailableStock.ToString("0.###") @product.Unit</td></tr>
+                }
+            }
+        </tbody></table></div>
+        <details><summary>Recent stock movements (@inventoryMovements.Count)</summary><div class="table-responsive mt-2"><table class="table table-sm"><thead><tr><th>Time</th><th>Store</th><th>Product</th><th>Type</th><th>Change</th><th>Reason</th></tr></thead><tbody>
+            @foreach (var movement in inventoryMovements)
+            {
+                <tr><td>@movement.CreatedAt.ToLocalTime().ToString("g")</td><td>@movement.Product?.Store?.Name</td><td>@movement.Product?.Name @movement.Variant?.Name</td><td>@movement.MovementType</td><td>@movement.QuantityChange.ToString("+0.###;-0.###;0")</td><td>@movement.Reason</td></tr>
+            }
+        </tbody></table></div></details>
+        <details class="mt-2"><summary>Inventory alerts (@inventoryAlerts.Count)</summary><div class="table-responsive mt-2"><table class="table table-sm"><thead><tr><th>Store</th><th>Product</th><th>Condition</th><th>Available</th><th>Dismissed</th><th>Created</th></tr></thead><tbody>
+            @foreach (var alert in inventoryAlerts)
+            {
+                <tr><td>@alert.Product?.Store?.Name</td><td>@alert.Product?.Name @alert.Variant?.Name</td><td>@alert.Type @(alert.IsActive ? "(active)" : "(resolved)")</td><td>@alert.AvailableQuantity.ToString("0.###") @alert.Product?.Unit</td><td>@(alert.IsDismissed ? "Yes" : "No")</td><td>@alert.CreatedAt.ToLocalTime().ToString("g")</td></tr>
+            }
+        </tbody></table></div></details>
+    </section>
+
+    <section class="mb-5">
+        <h2>Cancellation requests (@cancellationRequests.Count)</h2>
+        <p class="text-muted">Requests are visible for administrator monitoring. No approval, rejection, or cancellation state transitions are enabled because those rules are undecided.</p>
+        <div class="table-responsive"><table class="table table-sm"><thead><tr><th>Order</th><th>Store</th><th>Requester</th><th>Reason</th><th>Created</th></tr></thead><tbody>
+            @foreach (var request in cancellationRequests)
+            {
+                <tr><td>@request.Order?.OrderNumber @(request.StoreOrderId.HasValue ? "(store order)" : "(whole order)")</td><td>@request.StoreOrder?.Store?.Name</td><td>@request.RequesterRole</td><td>@request.Reason</td><td>@request.CreatedAt.ToLocalTime().ToString("g")</td></tr>
+            }
+        </tbody></table></div>
+    </section>
+
+    <section class="mb-5">
+        <h2>Users (@users.Count)</h2>
+        <div class="table-responsive">
+            <table class="table table-striped align-middle">
+                <thead><tr><th>Name</th><th>Email</th><th>Access</th><th>Action</th></tr></thead>
+                <tbody>
+                    @foreach (var user in users)
+                    {
+                        <tr @key="user.Id">
+                            <td>@user.FullName</td>
+                            <td>@user.Email</td>
+                            <td>@(user.IsLocked ? "Locked" : "Active")</td>
+                            <td>
+                                <button class="btn btn-sm @(user.IsLocked ? "btn-success" : "btn-outline-danger")"
+                                        @onclick="() => ToggleUserAccess(user)">
+                                    @(user.IsLocked ? "Unlock" : "Lock")
+                                </button>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+    <section class="mb-5">
+        <h2>Stores (@stores.Count)</h2>
+        <div class="table-responsive">
+            <table class="table table-striped align-middle">
+                <thead><tr><th>Store</th><th>Owner</th><th>Status</th><th>Created</th><th>Action</th></tr></thead>
+                <tbody>
+                    @foreach (var store in stores)
+                    {
+                        <tr @key="store.Id">
+                            <td><a href="@($"/stores/{store.Id}")">@store.Name</a></td>
+                            <td>@(store.Owner?.Email ?? "Unknown")</td>
+                            <td>@(store.IsSuspended ? "Suspended" : "Active")</td>
+                            <td>@store.CreatedAt.ToLocalTime().ToString("dd MMM yyyy")</td>
+                            <td><button class="btn btn-sm @(store.IsSuspended ? "btn-success" : "btn-outline-danger")" @onclick="() => ToggleStore(store)">@(store.IsSuspended ? "Reactivate" : "Suspend")</button></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+    <section class="mb-5">
+        <h2>Products (@products.Count)</h2>
+        <div class="table-responsive">
+            <table class="table table-striped align-middle">
+                <thead><tr><th>Product</th><th>Seller ID</th><th>Category</th><th>Stock</th><th>Price</th><th>Listing</th><th>Action</th></tr></thead>
+                <tbody>
+                    @foreach (var product in products)
+                    {
+                        <tr @key="product.Id">
+                            <td><a href="/products/@product.Id">@product.Name</a></td>
+                            <td>@(product.Store?.Name ?? "Unassigned legacy listing")</td>
+                            <td>@(product.Category?.Name ?? "Uncategorized")</td>
+                            <td>@product.StockQuantity.ToString("0.###") @product.Unit</td>
+                            <td>@product.Price.ToString("N0") MMK</td>
+                            <td>@(product.IsDeleted ? "Hidden" : "Published")</td>
+                            <td>
+                                <button class="btn btn-sm @(product.IsDeleted ? "btn-success" : "btn-outline-danger")"
+                                        @onclick="() => ToggleProduct(product)">
+                                    @(product.IsDeleted ? "Restore" : "Hide")
+                                </button>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+    <section class="mb-5">
+        <h2>Categories (@categories.Count)</h2>
+        <EditForm Model="newCategory" OnValidSubmit="CreateCategory" class="row g-2 align-items-end mb-3">
+            <div class="col-md-6">
+                <label class="form-label">New category</label>
+                <InputText class="form-control" @bind-Value="newCategory.Name" maxlength="80" />
+            </div>
+            <div class="col-auto"><button class="btn btn-primary" type="submit">Add Category</button></div>
+        </EditForm>
+        <div class="table-responsive">
+            <table class="table table-striped align-middle">
+                <thead><tr><th>Name</th><th>Availability</th><th>Action</th></tr></thead>
+                <tbody>
+                    @foreach (var category in categories)
+                    {
+                        <tr @key="category.Id">
+                            <td><input class="form-control" @bind="category.Name" maxlength="80" /></td>
+                            <td>@(category.IsActive ? "Active" : "Hidden")</td>
+                            <td>
+                                <button class="btn btn-sm btn-outline-primary" @onclick="() => SaveCategory(category)">Save</button>
+                                <button class="btn btn-sm @(category.IsActive ? "btn-outline-danger" : "btn-success") ms-1"
+                                        @onclick="() => ToggleCategory(category)">
+                                    @(category.IsActive ? "Hide" : "Restore")
+                                </button>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </section>
+}
+
+@code {
+    private List<AdminUserSummary> users = new();
+    private List<Product> products = new();
+    private List<Store> stores = new();
+    private List<Category> categories = new();
+    private List<Product> inventoryProducts = new();
+    private List<InventoryMovement> inventoryMovements = new();
+    private List<InventoryAlert> inventoryAlerts = new();
+    private List<CancellationRequest> cancellationRequests = new();
+    private NewCategoryModel newCategory = new();
+    private bool isLoading = true;
+    private string statusMessage = "";
+    private string statusClass = "alert-success";
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadDataAsync();
+        isLoading = false;
+    }
+
+    private async Task LoadDataAsync()
+    {
+        try
+        {
+            users = await AdminService.GetUsersAsync();
+            products = await AdminService.GetProductsAsync();
+            stores = await AdminService.GetStoresAsync();
+            categories = await AdminService.GetCategoriesAsync();
+            inventoryProducts = await InventoryService.GetAllInventoryForAdminAsync();
+            inventoryMovements = await InventoryService.GetAllMovementsForAdminAsync();
+            inventoryAlerts = await InventoryService.GetAllAlertsForAdminAsync();
+            cancellationRequests = await CancellationRequestService.GetForAdminAsync();
+        }
+        catch
+        {
+            statusClass = "alert-danger";
+            statusMessage = "We couldn't load the admin dashboard.";
+        }
+    }
+
+    private async Task ToggleUserAccess(AdminUserSummary user)
+    {
+        await RunAdminActionAsync(
+            () => AdminService.SetUserLockedAsync(user.Id, !user.IsLocked),
+            user.IsLocked ? "User access restored." : "User account locked.");
+    }
+
+    private async Task ToggleProduct(Product product)
+    {
+        await RunAdminActionAsync(
+            () => AdminService.SetProductDeletedAsync(product.Id, !product.IsDeleted),
+            product.IsDeleted ? "Product restored." : "Product hidden from browsing.");
+    }
+
+    private async Task ToggleStore(Store store)
+    {
+        var suspended = !store.IsSuspended;
+        await RunAdminActionAsync(
+            () => AdminService.SetStoreSuspendedAsync(store.Id, suspended),
+            suspended ? "Store suspended. Its records and order history were preserved." : "Store reactivated.");
+    }
+
+    private async Task CreateCategory()
+    {
+        await RunAdminActionAsync(
+            () => AdminService.CreateCategoryAsync(newCategory.Name),
+            "Category created.");
+        newCategory = new NewCategoryModel();
+    }
+
+    private Task SaveCategory(Category category) => RunAdminActionAsync(
+        () => AdminService.UpdateCategoryAsync(category.Id, category.Name, category.IsActive),
+        "Category saved.");
+
+    private Task ToggleCategory(Category category) => RunAdminActionAsync(
+        () => AdminService.UpdateCategoryAsync(category.Id, category.Name, !category.IsActive),
+        category.IsActive ? "Category hidden." : "Category restored.");
+
+    private async Task RunAdminActionAsync(Func<Task> action, string successMessage)
+    {
+        statusMessage = "";
+        try
+        {
+            await action();
+            await LoadDataAsync();
+            statusClass = "alert-success";
+            statusMessage = successMessage;
+        }
+        catch (Exception ex)
+        {
+            statusClass = "alert-danger";
+            statusMessage = ex is InvalidOperationException or UnauthorizedAccessException
+                ? ex.Message
+                : "We couldn't save this change. Please try again.";
+        }
+    }
+
+    private sealed class NewCategoryModel
+    {
+        public string Name { get; set; } = "";
+    }
+}

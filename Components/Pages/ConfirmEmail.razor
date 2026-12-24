@@ -1,0 +1,49 @@
+@page "/confirm-email"
+@using Microsoft.AspNetCore.Identity
+@using SimpleMarketplace.Models
+@inject UserManager<ApplicationUser> UserManager
+
+<PageTitle>Confirm Email | SimpleMarketplace</PageTitle>
+
+<section class="auth-card confirmation-card">
+    @if (isLoading)
+    {
+        <span class="eyebrow">ACCOUNT SECURITY</span>
+        <h1>Confirming your email...</h1>
+    }
+    else if (isConfirmed)
+    {
+        <span class="eyebrow">YOU’RE ALL SET</span>
+        <h1>Email confirmed</h1>
+        <p>Your account is ready. Sign in to shop or open your store.</p>
+        <a class="btn btn-primary" href="/login">Go to login</a>
+    }
+    else
+    {
+        <span class="eyebrow">CONFIRMATION NEEDED</span>
+        <h1>Link unavailable</h1>
+        <p>This confirmation link is invalid or expired. Register again or contact support for help.</p>
+        <a class="btn btn-outline-primary" href="/register">Return to registration</a>
+    }
+</section>
+
+@code {
+    [SupplyParameterFromQuery] public string? UserId { get; set; }
+    [SupplyParameterFromQuery] public string? Token { get; set; }
+    private bool isLoading = true;
+    private bool isConfirmed;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!string.IsNullOrWhiteSpace(UserId) && !string.IsNullOrWhiteSpace(Token))
+        {
+            var user = await UserManager.FindByIdAsync(UserId);
+            if (user != null)
+            {
+                var result = await UserManager.ConfirmEmailAsync(user, Token);
+                isConfirmed = result.Succeeded || user.EmailConfirmed;
+            }
+        }
+        isLoading = false;
+    }
+}

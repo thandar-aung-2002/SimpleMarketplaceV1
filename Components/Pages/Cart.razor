@@ -3,10 +3,16 @@
 @using SimpleMarketplace.Models
 @using SimpleMarketplace.Services
 @inject CartService CartService
+@attribute [Microsoft.AspNetCore.Authorization.Authorize]
 
 <PageTitle>Shopping Cart</PageTitle>
 
 <h1>Shopping Cart</h1>
+
+@if (!string.IsNullOrWhiteSpace(cartMessage))
+{
+    <div class="alert @cartAlertClass" role="alert">@cartMessage</div>
+}
 
 @if(cartItems.Count == 0)
 {
@@ -21,6 +27,7 @@ else
         <thead>
             <tr>
                 <th>Product</th>
+                <th>Seller</th>
                 <th>Unit Price</th>
                 <th>Quantity</th>
                 <th>Subtotal</th>
@@ -31,25 +38,25 @@ else
             @foreach(var item in cartItems)
             {
                 <tr>
-                    <td>@item.ProductName</td>
+                    <td>@item.ProductName @if (!string.IsNullOrWhiteSpace(item.VariantName)) { <span class="text-muted">· @item.VariantName</span> }</td>
+                    <td>
+                        @if (item.StoreId.HasValue)
+                        {
+                            <a href="@($"/stores/{item.StoreId}")">@item.SellerDisplayName</a>
+                        }
+                        else
+                        {
+                            @item.SellerDisplayName
+                        }
+                    </td>
                     <td>@item.UnitPrice.ToString("N0") MMK</td>
                     <td>
-                        <button class="btn btn-secondary btn-sm"
-                                @onclick="() => DecreaseQuantity(item.ProductId)">
-                            -
-                        </button>
-
-                        <span class="mx-2">@item.Quantity</span>
-
-                        <button class="btn btn-secondary btn-sm"
-                                @onclick="() => IncreaseQuantity(item.ProductId)">
-                            +
-                        </button>
+                        <InputNumber class="form-control form-control-sm" style="max-width: 110px;" @bind-Value="item.Quantity" @bind-Value:after="() => UpdateQuantity(item)" min="1" max="1000" step="1" />
                     </td>
                     <td>@((item.UnitPrice*item.Quantity).ToString("N0")) MMK</td>
                     <td>
                         <button class="btn btn-danger btn-sm"
-                                @onclick="() => RemoveItem(item.ProductId)">
+                                @onclick="() => RemoveItem(item.ProductId, item.VariantId)">
                             Remove
                         </button>
                     </td>
@@ -65,7 +72,7 @@ else
                 Total Items @cartItems.Sum(item => item.Quantity)
             </p>
             <h3 class="text-primary">
-                Total: @CartService.GetTotal().ToString("N0") MMK
+                Total: @CartTotal.ToString("N0") MMK
             </h3>
         </div>
     </div>
@@ -100,42 +107,74 @@ else
     private List<CartItem> cartItems = new();
 
     private bool showClearConfirmation = false;
+    private string cartMessage = "";
+    private string cartAlertClass = "alert-success";
+    private decimal CartTotal => cartItems.Sum(item => item.UnitPrice * item.Quantity);
 
-    protected override void OnInitialized()
+    protected override async Task OnInitializedAsync()
     {
-        cartItems = CartService.GetItems();
+        try
+        {
+            cartItems = await CartService.GetItemsAsync();
+        }
+        catch
+        {
+            cartAlertClass = "alert-danger";
+            cartMessage = "We couldn't load your saved cart. Please refresh the page and try again.";
+        }
     }
-    private void RemoveItem(int productId)
+    private Task RemoveItem(int productId, int? variantId)
     {
-        CartService.RemoveFromCart(productId);
-
-        cartItems = CartService.GetItems();
+        return RunCartAction(() => CartService.RemoveFromCartAsync(productId, variantId), "Product removed from your cart.");
     }
-    private void IncreaseQuantity(int productId)
-    {
-        CartService.IncreaseQuantity(productId);
 
-        cartItems = CartService.GetItems();
+    private Task UpdateQuantity(CartItem item)
+    {
+        return RunCartAction(() => CartService.SetQuantityAsync(item.ProductId, item.VariantId, item.Quantity), "Cart quantity updated.");
     }
-    private void DecreaseQuantity(int productId)
+    private Task ClearCart()
     {
-        CartService.DecreaseQuantity(productId);
-
-        cartItems = CartService.GetItems();
+        return RunCartAction(CartService.ClearCartAsync, "Your cart has been cleared.");
     }
-    private void ClearCart()
+    private async Task RunCartAction(Func<Task> action, string successMessage)
     {
-        CartService.ClearCart();
-
-        cartItems = CartService.GetItems();
+        cartMessage = "";
+        try
+        {
+            await action();
+            cartAlertClass = "alert-success";
+            cartMessage = successMessage;
+        }
+        catch (InvalidOperationException ex)
+        {
+            cartAlertClass = "alert-danger";
+            cartMessage = ex.Message;
+        }
+        catch
+        {
+            cartAlertClass = "alert-danger";
+            cartMessage = "We couldn't update your cart. Please try again.";
+        }
+        finally
+        {
+            try
+            {
+                cartItems = await CartService.GetItemsAsync();
+            }
+            catch
+            {
+                cartAlertClass = "alert-danger";
+                cartMessage = "Your cart was updated, but we couldn't reload it. Please refresh the page.";
+            }
+        }
     }
     private void ShowClearConfirmation()
     {
         showClearConfirmation = true;
     }
-    private void ConfirmClearCart()
+    private async Task ConfirmClearCart()
     {
-        ClearCart();
+        await ClearCart();
         showClearConfirmation = false;
     }
     private void CancelClearCart()

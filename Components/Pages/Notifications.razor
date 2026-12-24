@@ -1,0 +1,93 @@
+@page "/notifications"
+@attribute [Microsoft.AspNetCore.Authorization.Authorize]
+@using SimpleMarketplace.Models
+@using SimpleMarketplace.Services
+@inject NotificationService NotificationService
+
+<PageTitle>Notifications | SimpleMarketplace</PageTitle>
+
+<h1>Notifications</h1>
+<p>Updates about your purchases and sales.</p>
+
+@if (isLoading)
+{
+    <p>Loading notifications...</p>
+}
+else if (!string.IsNullOrWhiteSpace(errorMessage))
+{
+    <div class="alert alert-danger" role="alert">@errorMessage</div>
+}
+else if (notifications.Count == 0)
+{
+    <div class="alert alert-info">You have no notifications.</div>
+}
+else
+{
+    @foreach (var notification in notifications)
+    {
+        <article class="card mb-2 @(notification.ReadAt == null ? "border-primary" : "")" @key="notification.Id">
+            <div class="card-body d-flex justify-content-between align-items-start gap-3">
+                <div>
+                    <h5 class="card-title mb-1">@notification.Title</h5>
+                    <p class="card-text mb-1">@notification.Message</p>
+                    <small class="text-muted">@notification.CreatedAt.ToLocalTime().ToString("dd MMM yyyy, hh:mm tt")</small>
+                    @if (notification.RelatedOrderId.HasValue)
+                    {
+                        <div><a href="/order-confirmation/@notification.RelatedOrderId">View order</a></div>
+                    }
+                </div>
+                @if (notification.ReadAt == null)
+                {
+                    <button class="btn btn-sm btn-outline-primary" @onclick="() => MarkAsRead(notification.Id)">
+                        Mark as read
+                    </button>
+                }
+                else
+                {
+                    <span class="badge bg-light text-muted">Read</span>
+                }
+            </div>
+        </article>
+    }
+}
+
+@code {
+    private List<MarketplaceNotification> notifications = new();
+    private bool isLoading = true;
+    private string errorMessage = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAsync();
+        isLoading = false;
+    }
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            notifications = await NotificationService.GetMineAsync();
+        }
+        catch
+        {
+            errorMessage = "We couldn't load your notifications. Please try again.";
+        }
+    }
+
+    private async Task MarkAsRead(int id)
+    {
+        try
+        {
+            await NotificationService.MarkAsReadAsync(id);
+            var notification = notifications.FirstOrDefault(item => item.Id == id);
+            if (notification != null)
+            {
+                notification.ReadAt = DateTime.UtcNow;
+            }
+        }
+        catch
+        {
+            errorMessage = "We couldn't update this notification. Please try again.";
+        }
+    }
+}
