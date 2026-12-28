@@ -1,0 +1,174 @@
+@page "/sales-orders"
+@rendermode InteractiveServer
+@attribute [Microsoft.AspNetCore.Authorization.Authorize]
+@using SimpleMarketplace.Models
+@using SimpleMarketplace.Services
+@using Microsoft.AspNetCore.Components
+@inject OrderService OrderService
+@inject CancellationRequestService CancellationService
+
+<PageTitle>Sales & Orders | SimpleMarketplace</PageTitle>
+
+<header class="marketplace-heading">
+    <div><span class="eyebrow">SELLER SPACE</span><h1>Sales &amp; orders</h1><p>Track incoming orders and keep buyers up to date.</p></div>
+    <a class="btn btn-outline-primary" href="/my-store">Manage store</a>
+</header>
+
+@if (!string.IsNullOrWhiteSpace(message))
+{
+    <div class="alert @messageClass" role="status">@message</div>
+}
+
+<section class="sales-summary-grid" aria-label="Sales summary">
+    <article class="sales-summary-card"><span>Total sales</span><strong>@orders.Where(IsSale).Sum(order => order.SellerTotal).ToString("N0") <small>MMK</small></strong></article>
+    <article class="sales-summary-card"><span>Orders</span><strong>@orders.Count</strong></article>
+    <article class="sales-summary-card"><span>Needs attention</span><strong>@orders.Count(order => order.Status == "Pending" || HasPendingCancellation(order))</strong></article>
+</section>
+
+<section class="sales-orders-panel">
+    <div class="sales-orders-toolbar">
+        <div><h2>Store orders</h2><p>Review each store order and update its fulfillment status.</p></div>
+        <div class="d-flex flex-wrap gap-2">
+            <input class="form-control" aria-label="Search orders" placeholder="Search order or buyer" @bind="search" @bind:event="oninput" />
+            <select class="form-select" aria-label="Filter order status" @bind="statusFilter">
+                <option value="">All statuses</option><option>Pending</option><option>Processing</option><option>Shipped</option><option>Delivered</option><option>Rejected</option><option>Cancelled</option>
+            </select>
+            <button class="btn btn-outline-secondary" @onclick="LoadAsync" disabled="@loading"><span class="bi bi-arrow-clockwise"></span> Refresh</button>
+        </div>
+    </div>
+
+    @if (loading)
+    {
+        <div class="sales-orders-empty">Loading your orders...</div>
+    }
+    else if (!string.IsNullOrWhiteSpace(loadError))
+    {
+        <div class="alert alert-danger m-3">@loadError <button class="btn btn-sm btn-outline-danger ms-2" @onclick="LoadAsync">Try again</button></div>
+    }
+    else if (FilteredOrders.Count == 0)
+    {
+        <div class="sales-orders-empty"><span class="bi bi-inbox"></span><h3>@(orders.Count == 0 ? "No sales yet" : "No matching orders")</h3><p>@(orders.Count == 0 ? "Orders for your store will appear here." : "Try changing the search or status filter.")</p></div>
+    }
+    else
+    {
+        <div class="sales-order-list">
+            @foreach (var order in FilteredOrders)
+            {
+                <article class="sales-order-card">
+                    <div class="sales-order-topline">
+                        <div><span class="eyebrow">ORDER @ShortNumber(order.OrderNumber)</span><h3><a class="sales-order-detail-link" href="@($"/sales-orders/order/{order.OrderId}")">@order.RecipientName <span class="bi bi-arrow-up-right"></span></a></h3><span class="text-muted">@order.CreatedAt.ToLocalTime().ToString("MMM d, yyyy · h:mm tt")</span></div>
+                        <span class="badge @StatusClass(order.Status)">@order.Status</span>
+                    </div>
+                    <div class="sales-order-content">
+                        <div class="sales-order-items">
+                            @foreach (var item in order.Items)
+                            {
+                                <div class="sales-order-item"><span>@item.ProductName@if (!string.IsNullOrWhiteSpace(item.VariantName)){<small> · @item.VariantName</small>}</span><span>@item.Quantity.ToString("0.###") × @item.UnitPrice.ToString("N0") MMK</span></div>
+                            }
+                            <div class="sales-order-total"><span>Order total</span><strong>@order.SellerTotal.ToString("N0") MMK</strong></div>
+                        </div>
+                        <aside class="sales-order-delivery"><strong>Delivery</strong><span>@order.PhoneNumber</span><span>@order.RegionOrState, @order.Township</span><span>@order.DeliveryAddress</span></aside>
+                    </div>
+                    @if (HasPendingCancellation(order))
+                    {
+                        <div class="sales-cancellation-alert"><strong>Cancellation requested</strong><p>@PendingCancellation(order)!.Reason</p><div class="d-flex gap-2"><button class="btn btn-sm btn-outline-danger" @onclick="() => ResolveCancellationAsync(PendingCancellation(order)!, true)" disabled="@busy">Approve cancellation</button><button class="btn btn-sm btn-outline-secondary" @onclick="() => ResolveCancellationAsync(PendingCancellation(order)!, false)" disabled="@busy">Decline</button></div></div>
+                    }
+                    <div class="sales-order-actions">
+                        <span class="text-muted">@order.Items.Count item(s)</span>
+                        <div class="d-flex gap-2">
+                            @if (order.Status == "Pending")
+                            {
+                                <button class="btn btn-outline-danger" @onclick='() => UpdateStatusAsync(order, "Rejected")' disabled="@busy">Reject order</button>
+                                <button class="btn btn-primary" @onclick='() => UpdateStatusAsync(order, "Processing")' disabled="@busy">Accept order</button>
+                            }
+                            else if (order.Status == "Processing")
+                            {
+                                <button class="btn btn-primary" @onclick='() => UpdateStatusAsync(order, "Shipped")' disabled="@busy">Mark as shipped</button>
+                            }
+                            else if (order.Status == "Shipped")
+                            {
+                                <span class="text-muted">Awaiting buyer delivery confirmation</span>
+                            }
+                        </div>
+                    </div>
+                </article>
+            }
+        </div>
+    }
+</section>
+
+@code {
+    [SupplyParameterFromQuery(Name = "orderId")]
+    private int? HighlightedOrderId { get; set; }
+
+    private List<SellerOrderSummary> orders = new();
+    private List<CancellationRequest> cancellations = new();
+    private bool loading = true;
+    private bool busy;
+    private string loadError = "";
+    private string message = "";
+    private string messageClass = "alert-success";
+    private string search = "";
+    private string statusFilter = "";
+
+    private List<SellerOrderSummary> FilteredOrders => orders
+        .Where(order => !HighlightedOrderId.HasValue || order.OrderId == HighlightedOrderId.Value)
+        .Where(order => string.IsNullOrWhiteSpace(statusFilter) || order.Status == statusFilter)
+        .Where(order => string.IsNullOrWhiteSpace(search) || order.OrderNumber.Contains(search, StringComparison.OrdinalIgnoreCase) || order.RecipientName.Contains(search, StringComparison.OrdinalIgnoreCase))
+        .ToList();
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        loading = true;
+        loadError = "";
+        try
+        {
+            orders = await OrderService.GetSellerOrdersAsync();
+            cancellations = await CancellationService.GetForMyStoreAsync();
+        }
+        catch (Exception ex)
+        {
+            loadError = ex is UnauthorizedAccessException or InvalidOperationException ? ex.Message : "We couldn't load your store orders. Please try again.";
+        }
+        finally { loading = false; }
+    }
+
+    private CancellationRequest? PendingCancellation(SellerOrderSummary order) => cancellations.FirstOrDefault(item => item.StoreOrderId == order.StoreOrderId && item.Status == "Pending");
+    private bool HasPendingCancellation(SellerOrderSummary order) => PendingCancellation(order) != null;
+    private static bool IsSale(SellerOrderSummary order) => order.Status is not ("Rejected" or "Cancelled");
+    private static string ShortNumber(string number) => number.Length <= 10 ? number.ToUpperInvariant() : number[..10].ToUpperInvariant();
+
+    private async Task UpdateStatusAsync(SellerOrderSummary order, string status)
+    {
+        busy = true; message = "";
+        try
+        {
+            await OrderService.UpdateSellerOrderStatusAsync(order.StoreOrderId, status);
+            messageClass = "alert-success"; message = status == "Rejected" ? "Order rejected and reserved stock released." : $"Order marked {status.ToLowerInvariant()}.";
+            await LoadAsync();
+        }
+        catch (Exception ex) { messageClass = "alert-danger"; message = ex is InvalidOperationException or UnauthorizedAccessException ? ex.Message : "We couldn't update this order. Please try again."; }
+        finally { busy = false; }
+    }
+
+    private async Task ResolveCancellationAsync(CancellationRequest request, bool approve)
+    {
+        busy = true; message = "";
+        try
+        {
+            await CancellationService.ResolveAsync(request.Id, approve);
+            messageClass = "alert-success"; message = approve ? "Cancellation approved and reserved stock released." : "Cancellation request declined.";
+            await LoadAsync();
+        }
+        catch (Exception ex) { messageClass = "alert-danger"; message = ex is InvalidOperationException or UnauthorizedAccessException ? ex.Message : "We couldn't resolve this cancellation request."; }
+        finally { busy = false; }
+    }
+
+    private static string StatusClass(string status) => status switch
+    {
+        "Pending" => "bg-warning text-dark", "Processing" => "bg-primary", "Shipped" => "bg-info text-dark",
+        "Delivered" => "bg-success", "Rejected" or "Cancelled" => "bg-secondary", _ => "bg-secondary"
+    };
+}

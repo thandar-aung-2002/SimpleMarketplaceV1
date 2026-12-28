@@ -516,6 +516,72 @@ namespace SimpleMarketplace.Services
             }).ToList();
         }
 
+        public async Task<SellerOrderSummary?> GetSellerOrderAsync(int storeOrderId)
+        {
+            var authState = await _authenticationStateProvider.GetAuthenticationStateAsync();
+            var sellerId = authState.User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (string.IsNullOrWhiteSpace(sellerId))
+                throw new UnauthorizedAccessException("You must be logged in to view seller orders.");
+
+            await using var dbContext = await _contextFactory.CreateDbContextAsync();
+            var storeOrder = await dbContext.StoreOrders
+                .AsNoTracking()
+                .Include(item => item.Order)
+                .Include(item => item.Store)
+                .Include(item => item.Items)
+                .FirstOrDefaultAsync(item => item.Id == storeOrderId && item.Store!.OwnerId == sellerId);
+            if (storeOrder?.Order == null) return null;
+
+            return new SellerOrderSummary
+            {
+                OrderId = storeOrder.OrderId,
+                StoreOrderId = storeOrder.Id,
+                StoreName = storeOrder.Store?.Name ?? "Your store",
+                OrderNumber = storeOrder.Order.OrderNumber,
+                CreatedAt = storeOrder.CreatedAt,
+                Status = storeOrder.Status,
+                RecipientName = storeOrder.Order.RecipientName,
+                PhoneNumber = storeOrder.Order.PhoneNumber,
+                RegionOrState = storeOrder.Order.RegionOrState,
+                Township = storeOrder.Order.Township,
+                DeliveryAddress = storeOrder.Order.DeliveryAddress,
+                Items = storeOrder.Items
+            };
+        }
+
+        public async Task<SellerOrderSummary?> GetSellerOrderByOrderIdAsync(int orderId)
+        {
+            var authState = await _authenticationStateProvider.GetAuthenticationStateAsync();
+            var sellerId = authState.User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (string.IsNullOrWhiteSpace(sellerId))
+                throw new UnauthorizedAccessException("You must be logged in to view seller orders.");
+
+            await using var dbContext = await _contextFactory.CreateDbContextAsync();
+            var storeOrder = await dbContext.StoreOrders
+                .AsNoTracking()
+                .Include(item => item.Order)
+                .Include(item => item.Store)
+                .Include(item => item.Items)
+                .FirstOrDefaultAsync(item => item.OrderId == orderId && item.Store!.OwnerId == sellerId);
+            if (storeOrder?.Order == null) return null;
+
+            return new SellerOrderSummary
+            {
+                OrderId = storeOrder.OrderId,
+                StoreOrderId = storeOrder.Id,
+                StoreName = storeOrder.Store?.Name ?? "Your store",
+                OrderNumber = storeOrder.Order.OrderNumber,
+                CreatedAt = storeOrder.CreatedAt,
+                Status = storeOrder.Status,
+                RecipientName = storeOrder.Order.RecipientName,
+                PhoneNumber = storeOrder.Order.PhoneNumber,
+                RegionOrState = storeOrder.Order.RegionOrState,
+                Township = storeOrder.Order.Township,
+                DeliveryAddress = storeOrder.Order.DeliveryAddress,
+                Items = storeOrder.Items
+            };
+        }
+
         private static async Task UpdateCustomerOrderStatusAsync(
             MarketplaceDbContext dbContext,
             Order order)

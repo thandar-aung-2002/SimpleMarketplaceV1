@@ -25,6 +25,18 @@ public sealed class InventoryService(
             .ToListAsync();
     }
 
+    private async Task<List<Product>> GetInventoryByOwnerAsync(string ownerId)
+    {
+        await using var dbContext = await contextFactory.CreateDbContextAsync();
+
+        return await dbContext.Products.AsNoTracking()
+            .Include(product => product.Store)
+            .Include(product => product.Variants)
+            .Where(product => product.Store!.OwnerId == ownerId)
+            .OrderBy(product => product.Name)
+            .ToListAsync();
+    }
+
     public async Task<List<Product>> GetAllInventoryForAdminAsync()
     {
         var authState = await authenticationStateProvider.GetAuthenticationStateAsync();
@@ -38,9 +50,42 @@ public sealed class InventoryService(
             .ToListAsync();
     }
 
-    public async Task<byte[]> ExportInventoryAsync(bool admin, bool xlsx)
+    public async Task<byte[]> ExportInventoryAsync(
+        bool admin,
+        bool xlsx,
+        ClaimsPrincipal user)
     {
-        var products = admin ? await GetAllInventoryForAdminAsync() : await GetMyInventoryAsync();
+        var ownerId = user.FindFirstValue(ClaimTypes.NameIdentifier);
+
+        if (user.Identity?.IsAuthenticated != true ||
+            string.IsNullOrEmpty(ownerId))
+        {
+            throw new UnauthorizedAccessException("Sign in required.");
+        }
+
+        if (admin && !user.IsInRole("Admin"))
+        {
+            throw new UnauthorizedAccessException(
+                "Administrator access is required.");
+        }
+
+        List<Product> products;
+
+        if (admin)
+        {
+            await using var dbContext = await contextFactory.CreateDbContextAsync();
+
+            products = await dbContext.Products.AsNoTracking()
+                .Include(product => product.Store)
+                .Include(product => product.Variants)
+                .OrderBy(product => product.Store!.Name)
+                .ThenBy(product => product.Name)
+                .ToListAsync();
+            }
+        else
+        {
+            products = await GetInventoryByOwnerAsync(ownerId);
+        }
         var headers = new[] { "Store", "Product", "Variant", "Unit", "On hand", "Reserved", "Available", "Low stock threshold", "Active" };
         var rows = new List<string[]>();
         foreach (var product in products)
@@ -68,17 +113,41 @@ public sealed class InventoryService(
         return BuildWorkbook(workbook);
     }
 
-    public async Task<byte[]> ExportMovementsAsync(bool admin, bool xlsx)
+    public async Task<byte[]> ExportMovementsAsync(
+        bool admin,
+        bool xlsx,
+        ClaimsPrincipal user)
     {
+        var ownerId = user.FindFirstValue(ClaimTypes.NameIdentifier);
+
+        if (user.Identity?.IsAuthenticated != true ||
+            string.IsNullOrEmpty(ownerId))
+        {
+            throw new UnauthorizedAccessException("Sign in required.");
+        }
+
+        if (admin && !user.IsInRole("Admin"))
+        {
+            throw new UnauthorizedAccessException(
+                "Administrator access is required.");
+        }
+
         List<InventoryMovement> movements;
-        if (admin) movements = await GetAllMovementsForAdminAsync();
+
+        if (admin)
+        {
+            await using var dbContext = await contextFactory.CreateDbContextAsync();
+
+            movements = await dbContext.InventoryMovements.AsNoTracking()
+                .Include(movement => movement.Product)
+                    .ThenInclude(product => product!.Store)
+                .Include(movement => movement.Variant)
+                .OrderByDescending(movement => movement.CreatedAt)
+                .ToListAsync();
+        }
         else
         {
-            var products = await GetMyInventoryAsync();
-            var ids = products.Select(product => product.Id).ToHashSet();
-            var all = new List<InventoryMovement>();
-            foreach (var id in ids) all.AddRange(await GetMyMovementsAsync(id));
-            movements = all.OrderByDescending(item => item.CreatedAt).ToList();
+            movements = await GetMovementsByOwnerAsync(ownerId);
         }
         var headers = new[] { "Store", "Product", "Variant", "Type", "Reason", "Previous on hand", "Change", "Resulting on hand", "Previous reserved", "Resulting reserved", "Responsible user", "Order", "Timestamp UTC" };
         var rows = movements.Select(movement => new[]
@@ -171,6 +240,21 @@ public sealed class InventoryService(
             .Include(movement => movement.Product).ThenInclude(product => product!.Store)
             .Include(movement => movement.Variant)
             .Where(movement => movement.ProductId == productId && movement.Product!.StoreId == storeId)
+            .OrderByDescending(movement => movement.CreatedAt)
+            .ToListAsync();
+    }
+
+    private async Task<List<InventoryMovement>> GetMovementsByOwnerAsync(
+    string ownerId)
+    {
+        await using var dbContext = await contextFactory.CreateDbContextAsync();
+
+        return await dbContext.InventoryMovements.AsNoTracking()
+            .Include(movement => movement.Product)
+                .ThenInclude(product => product!.Store)
+            .Include(movement => movement.Variant)
+            .Where(movement =>
+                movement.Product!.Store!.OwnerId == ownerId)
             .OrderByDescending(movement => movement.CreatedAt)
             .ToListAsync();
     }

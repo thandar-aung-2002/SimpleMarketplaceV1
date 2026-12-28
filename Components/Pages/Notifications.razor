@@ -33,7 +33,16 @@ else
                     <small class="text-muted">@notification.CreatedAt.ToLocalTime().ToString("dd MMM yyyy, hh:mm tt")</small>
                     @if (notification.RelatedOrderId.HasValue)
                     {
-                        <div><a href="/order-confirmation/@notification.RelatedOrderId">View order</a></div>
+                        <div>
+                            @if (notification.Title == "New sale")
+                            {
+                                <a href="/sales-orders/order/@notification.RelatedOrderId">View order</a>
+                            }
+                            else
+                            {
+                                <a href="/order-confirmation/@notification.RelatedOrderId">View order</a>
+                            }
+                        </div>
                     }
                 </div>
                 @if (notification.ReadAt == null)

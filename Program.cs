@@ -172,15 +172,16 @@ app.MapPost("/account/logout", async (
 app.MapGet("/account/inventory/export/{kind}.{format}", async (
     string kind,
     string format,
+    HttpContext context,
     InventoryService inventoryService) =>
 {
     var xlsx = string.Equals(format, "xlsx", StringComparison.OrdinalIgnoreCase);
     if (!xlsx && !string.Equals(format, "csv", StringComparison.OrdinalIgnoreCase))
         return Results.NotFound();
     var content = string.Equals(kind, "movements", StringComparison.OrdinalIgnoreCase)
-        ? await inventoryService.ExportMovementsAsync(false, xlsx)
+        ? await inventoryService.ExportMovementsAsync(false, xlsx, context.User)
         : string.Equals(kind, "current", StringComparison.OrdinalIgnoreCase)
-            ? await inventoryService.ExportInventoryAsync(false, xlsx)
+            ? await inventoryService.ExportInventoryAsync(false, xlsx, context.User)
             : null;
     return content == null ? Results.NotFound() : Results.File(content,
         xlsx ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" : "text/csv; charset=utf-8",
@@ -190,21 +191,35 @@ app.MapGet("/account/inventory/export/{kind}.{format}", async (
 app.MapGet("/admin/inventory/export/{kind}.{format}", async (
     string kind,
     string format,
+    HttpContext context,
     InventoryService inventoryService) =>
 {
-    var xlsx = string.Equals(format, "xlsx", StringComparison.OrdinalIgnoreCase);
-    if (!xlsx && !string.Equals(format, "csv", StringComparison.OrdinalIgnoreCase))
-        return Results.NotFound();
-    var content = string.Equals(kind, "movements", StringComparison.OrdinalIgnoreCase)
-        ? await inventoryService.ExportMovementsAsync(true, xlsx)
-        : string.Equals(kind, "current", StringComparison.OrdinalIgnoreCase)
-            ? await inventoryService.ExportInventoryAsync(true, xlsx)
-            : null;
-    return content == null ? Results.NotFound() : Results.File(content,
-        xlsx ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" : "text/csv; charset=utf-8",
-        $"inventory-{kind}.{format}");
-}).RequireAuthorization(policy => policy.RequireRole("Admin"));
+    var xlsx = string.Equals(
+        format, "xlsx", StringComparison.OrdinalIgnoreCase);
 
+    if (!xlsx && !string.Equals(
+        format, "csv", StringComparison.OrdinalIgnoreCase))
+        return Results.NotFound();
+
+    var content = string.Equals(
+        kind, "movements", StringComparison.OrdinalIgnoreCase)
+        ? await inventoryService.ExportMovementsAsync(
+            true, xlsx, context.User)
+        : string.Equals(
+            kind, "current", StringComparison.OrdinalIgnoreCase)
+            ? await inventoryService.ExportInventoryAsync(
+                true, xlsx, context.User)
+            : null;
+
+    return content == null
+        ? Results.NotFound()
+        : Results.File(
+            content,
+            xlsx
+                ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                : "text/csv; charset=utf-8",
+            $"inventory-{kind}.{format}");
+}).RequireAuthorization(policy => policy.RequireRole("Admin"));
 static bool IsSafeReturnPath(string? value) =>
     !string.IsNullOrWhiteSpace(value) &&
     Uri.IsWellFormedUriString(value, UriKind.Relative) &&
@@ -223,7 +238,10 @@ app.UseStatusCodePagesWithReExecute(
     "/not-found",
     createScopeForStatusCodePages: true);
 
-app.UseHttpsRedirection();
+if (!app.Environment.IsDevelopment())
+{
+    app.UseHttpsRedirection();
+}
 
 app.UseAuthentication();
 app.UseAuthorization();
